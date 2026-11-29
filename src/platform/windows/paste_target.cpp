@@ -60,10 +60,8 @@ Result send(quintptr windowId, quintptr focusId, bool keepFocus, bool directText
     const bool nativeEdit = !copy && directText && focus && GetClassNameW(focus, controlClass, 32)
         && QString::fromWCharArray(controlClass).compare(QStringLiteral("Edit"), Qt::CaseInsensitive) == 0;
     if (nativeEdit) {
-        // 原生 Edit 直接接收粘贴消息，避免模拟按键被目标转发到其他区域。
-        DWORD_PTR ignored = 0;
-        return SendMessageTimeoutW(focus, WM_PASTE, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, &ignored)
-            ? Result::Sent : Result::Failed;
+        // 异步投递给原生 Edit，避免同步等待期间阻塞本线程响应剪贴板延迟渲染。
+        return PostMessageW(focus, WM_PASTE, 0, 0) ? Result::Sent : Result::Failed;
     }
     INPUT inputs[4]{};
     const WORD key = copy ? 'C' : 'V';
