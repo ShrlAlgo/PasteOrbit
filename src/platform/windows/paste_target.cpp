@@ -37,7 +37,8 @@ bool prepare(quintptr windowId, bool keepFocus) {
 Result send(quintptr windowId, quintptr focusId, bool keepFocus, bool directText, bool copy) {
     const auto window = reinterpret_cast<HWND>(windowId);
     const auto focus = reinterpret_cast<HWND>(focusId);
-    if (!IsWindow(window) || GetForegroundWindow() != window) return Result::Failed;
+    if (!IsWindow(window)) return Result::Failed;
+    if (GetForegroundWindow() != window) return Result::WaitingForTarget;
     if (GetAsyncKeyState(VK_CONTROL) & 0x8000 || GetAsyncKeyState(VK_MENU) & 0x8000
         || GetAsyncKeyState(VK_SHIFT) & 0x8000 || GetAsyncKeyState(VK_LWIN) & 0x8000
         || GetAsyncKeyState(VK_RWIN) & 0x8000) return Result::WaitingForModifiers;

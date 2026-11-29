@@ -45,8 +45,10 @@ public:
 
 private:
     void cancelThumbnailLoads();
+    void rebuildRowIndex();
     QString databasePath_;
     QVector<HistoryItem> items_;
+    QHash<QString, int> rowIndex_;
     QHash<QString, QImage> thumbnails_;
     QHash<QString, QString> cardTexts_;
     QSet<QString> markdownCards_;

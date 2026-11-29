@@ -1414,6 +1414,12 @@ void MainWindow::applySettings(const AppSettings &settings) {
             closeHoverPreview();
             QToolTip::hideText();
         }
+        const QString appName = AppLocalization::get(QStringLiteral("ApplicationDisplayName"));
+        QApplication::setApplicationDisplayName(appName);
+        setWindowTitle(appName);
+        if (auto *title = findChild<QLabel *>(QStringLiteral("AppTitle"))) title->setText(appName);
+        settingsButton_->setToolTip(AppLocalization::get(QStringLiteral("MainSettingsButtonTooltip")));
+        pinButton_->setToolTip(AppLocalization::get(QStringLiteral("MainWindowPinToggleTooltip")));
         searchBox_->setPlaceholderText(AppLocalization::get(QStringLiteral("MainSearchBoxPlaceholder")));
         emptyLabel_->setText(AppLocalization::get(QStringLiteral("MainEmptyHistoryText")));
         clearButton_->setToolTip(AppLocalization::get(QStringLiteral("ClearHistoryButtonTooltip")));
@@ -1485,7 +1491,8 @@ void MainWindow::sequenceCopy() {
         }
         if (!sequenceCopySent_) {
             const auto result = PasteTarget::send(target->window, target->focus, true, false, true);
-            if (result == PasteTarget::Result::WaitingForModifiers) return;
+            if (result == PasteTarget::Result::WaitingForModifiers
+                || result == PasteTarget::Result::WaitingForTarget) return;
             if (result == PasteTarget::Result::Failed) { *attempts = 80; return; }
             sequenceCopySent_ = true;
         }
@@ -2558,8 +2565,6 @@ void MainWindow::clearCurrentList() {
         // 删除提交后立即刷新，后台完整回收磁盘空间，界面无需等待压缩。
         refreshHistory();
         if (result.first <= 0 || !result.second.isEmpty()) return;
-        showStatus(AppLocalization::format(QStringLiteral("CurrentListCleared"),
-                                           {QString::number(result.first)}));
         auto *compactWatcher = new QFutureWatcher<QString>(this);
         connect(compactWatcher, &QFutureWatcher<QString>::finished, this, [this, compactWatcher] {
             const QString error = compactWatcher->result();
@@ -2912,7 +2917,6 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
                 entry.id = saved->id;
                 entry.kind = saved->kind;
                 sequenceQueue_.append(entry);
-                showStatus(AppLocalization::format(QStringLiteral("SequenceRemaining"), {QString::number(sequenceQueue_.size())}));
             }
             // 预览复制也立即刷新历史，同时保留预览及选区。
             historyDirty_ = true;
@@ -3107,7 +3111,8 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
             }
             const auto result = PasteTarget::send((quintptr)target,
                 (quintptr)targetFocus, targetKeptFocus, directTextPaste);
-            if (result == PasteTarget::Result::WaitingForModifiers && ++*attempts < 100) return;
+            if ((result == PasteTarget::Result::WaitingForModifiers && ++*attempts < 100)
+                || (result == PasteTarget::Result::WaitingForTarget && ++*attempts < 25)) return;
             timer->stop(); timer->deleteLater();
             if (result != PasteTarget::Result::Sent) {
                 showStatus(AppLocalization::get(QStringLiteral("ContentRestoredManualPaste")));
@@ -3115,7 +3120,6 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
             }
             if (queued && !sequenceQueue_.isEmpty() && sequenceQueue_.first().id == id) {
                 sequenceQueue_.removeFirst();
-                showStatus(AppLocalization::format(QStringLiteral("SequenceRemaining"), {QString::number(sequenceQueue_.size())}));
             }
             const QString path = databasePath_;
             auto *touchWatcher = new QFutureWatcher<QString>(this);

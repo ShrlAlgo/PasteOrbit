@@ -12,7 +12,7 @@ struct Snapshot {
     std::optional<QRect> caret;
 };
 
-enum class Result { WaitingForModifiers, Sent, Failed };
+enum class Result { WaitingForModifiers, WaitingForTarget, Sent, Failed };
 inline constexpr quintptr InputMarker = 0x504F5041;
 
 // 忽略本应用窗口；有效目标即使无法读取输入焦点也返回快照。

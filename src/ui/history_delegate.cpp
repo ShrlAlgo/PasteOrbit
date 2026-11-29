@@ -33,10 +33,10 @@ QRect cardRect(const QRect &row) {
 }
 
 QRect actionRect(const QRect &card, int action) {
-    return QRect(card.right() - 96 + action * 29, card.top() + 10, 28, 28);
+    return QRect(card.right() - 84 + action * 26, card.top() + 6, 24, 24);
 }
 
-// 仅布局前三行；最后一行省略剩余内容，避免长文本挤占卡片元数据。
+// 仅布局前两行；最后一行省略剩余内容，避免长文本挤占卡片元数据。
 void drawPreviewText(QPainter *painter, const QRect &rect, const QString &text) {
     if (rect.width() <= 0 || rect.height() <= 0) return;
     QTextLayout layout(text, painter->font());
@@ -44,7 +44,7 @@ void drawPreviewText(QPainter *painter, const QRect &rect, const QString &text) 
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     layout.setTextOption(option);
     const QFontMetrics metrics(painter->font());
-    const int lines = qMin(3, qMax(1, rect.height() / metrics.lineSpacing()));
+    const int lines = qMin(2, qMax(1, rect.height() / metrics.lineSpacing()));
     layout.beginLayout();
     for (int i = 0; i < lines; ++i) {
         QTextLine line = layout.createLine();
@@ -73,7 +73,7 @@ void HistoryDelegate::setActivePreviewId(const QString &id) {
 }
 
 QSize HistoryDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const {
-    return QSize(option.rect.width(), 76);
+    return QSize(option.rect.width(), 64);
 }
 
 void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -95,24 +95,27 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     const bool pinned = index.data(HistoryModel::PinnedRole).toBool();
     const int quickPasteNumber = index.data(HistoryModel::QuickPasteRole).toInt();
     if (pinned || quickPasteNumber > 0) {
-        // 编号和收藏共用贴边角标，按卡片圆角裁剪，不额外绘制编号边框。
+        // 编号和收藏共用贴边角标，直接用圆角路径裁剪，避免每帧布尔路径求交。
         QPainterPath outline;
         outline.addRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 10, 10);
         QPainterPath corner;
         corner.moveTo(card.left(), card.top());
-        corner.lineTo(card.left() + 32, card.top());
-        corner.lineTo(card.left(), card.top() + 32);
+        corner.lineTo(card.left() + 30, card.top());
+        corner.lineTo(card.left(), card.top() + 30);
         corner.closeSubpath();
-        painter->fillPath(corner.intersected(outline), pinned
+        painter->save();
+        painter->setClipPath(outline, Qt::IntersectClip);
+        painter->fillPath(corner, pinned
             ? (dark ? QColor("#70BE96") : QColor("#339468"))
             : (dark ? QColor("#50545E") : QColor("#DCE1EA")));
+        painter->restore();
         if (quickPasteNumber > 0) {
             QFont numberFont = option.font;
             numberFont.setPixelSize(10);
             painter->setFont(numberFont);
             painter->setPen(pinned ? (dark ? QColor("#143D2B") : QColor(Qt::white))
                                    : palette.color(QPalette::PlaceholderText));
-            painter->drawText(QRect(card.left() + 3, card.top() + 1, 16, 18),
+            painter->drawText(QRect(card.left() + 2, card.top() + 1, 15, 16),
                 Qt::AlignCenter, QString::number(quickPasteNumber));
         }
     }
@@ -124,27 +127,34 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         ? AppLocalization::get(formatKey) : formatKey;
     QFont formatFont = option.font;
     formatFont.setPixelSize(10);
-    const int formatWidth = format.isEmpty() ? 0 : qMin(96, QFontMetrics(formatFont).horizontalAdvance(format) + 16);
+    const QFontMetrics formatMetrics(formatFont);
+    const int formatWidth = format.isEmpty() ? 0 : qMin(96, formatMetrics.horizontalAdvance(format) + 16);
     QFont detailFont = option.font;
     detailFont.setPixelSize(12);
-    const QString time = QDateTime::fromMSecsSinceEpoch(index.data(HistoryModel::UpdatedRole).toLongLong())
-                             .toLocalTime().toString(QStringLiteral("HH:mm"));
+    const qint64 updatedAt = index.data(HistoryModel::UpdatedRole).toLongLong();
+    auto timeIt = timeLabels_.constFind(updatedAt);
+    if (timeIt == timeLabels_.cend()) {
+        if (timeLabels_.size() >= 256) timeLabels_.clear();
+        timeIt = timeLabels_.insert(updatedAt, QDateTime::fromMSecsSinceEpoch(updatedAt)
+            .toLocalTime().toString(QStringLiteral("HH:mm")));
+    }
+    const QString &time = timeIt.value();
     const int timeWidth = QFontMetrics(detailFont).horizontalAdvance(time);
     // 整组元数据靠右，仅按实际文字与编号宽度给摘要让位。
     const int rightX = qMin(actionRect(card, Preview).left(),
                            card.right() - 9 - formatWidth - timeWidth + 1);
     const QString note = index.data(HistoryModel::NoteRole).toString();
-    // 仅带角标的卡片避让左上角，其余卡片沿用原来的左边距。
+    // 仅带角标的卡片避让角标，其余卡片沿用原来的左边距。
     const bool hasCorner = pinned || quickPasteNumber > 0;
-    const int contentInset = hasCorner ? 24 : 10;
-    const int noteInset = hasCorner ? 32 : 10;
+    const int contentInset = hasCorner ? 28 : 10;
+    const int noteInset = hasCorner ? 34 : 10;
     if (!note.isEmpty()) {
         QFont noteFont = option.font;
-        noteFont.setPixelSize(12);
+        noteFont.setPixelSize(11);
         const QFontMetrics metrics(noteFont);
         const int availableWidth = qMax(0, rightX - card.left() - noteInset - 8);
-        const QRect badge(card.left() + noteInset, card.top() + 1,
-            qMin(availableWidth, metrics.horizontalAdvance(note) + 12), 18);
+        const QRect badge(card.left() + noteInset, card.top() + 2,
+            qMin(availableWidth, metrics.horizontalAdvance(note) + 12), 17);
         painter->setPen(Qt::NoPen);
         painter->setBrush(dark ? QColor("#42354E") : QColor("#F1EAF8"));
         painter->drawRoundedRect(badge, 4, 4);
@@ -153,11 +163,13 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         painter->drawText(badge.adjusted(6, 0, -6, 0), Qt::AlignLeft | Qt::AlignVCenter,
             metrics.elidedText(note, Qt::ElideRight, qMax(0, badge.width() - 12)));
     }
-    // 编号不再占据底部，正文恢复使用备注之外的可用空间。
-    const int lines = note.isEmpty() ? 3 : 2;
-    const int bodyTop = card.top() + (note.isEmpty() ? 8 : 22);
-    const int bodyBottom = card.bottom() - 5;
-    const int bodyHeight = qMax(0, qMin(lines * QFontMetrics(option.font).lineSpacing(), bodyBottom - bodyTop + 1));
+    // 紧凑卡片高度下无备注展示两行正文，有备注展示一行正文。
+    const int lines = note.isEmpty() ? 2 : 1;
+    const int bodyTop = card.top() + (note.isEmpty() ? 7 : 22);
+    const int bodyBottom = card.bottom() - 6;
+    const int availableHeight = qMax(0, bodyBottom - bodyTop + 1);
+    const int bodyHeight = kind == 1 ? availableHeight
+        : qMax(0, qMin(lines * QFontMetrics(option.font).lineSpacing(), availableHeight));
     const QRect left(card.left() + contentInset, bodyTop, qMax(48, rightX - card.left() - contentInset - 8), bodyHeight);
     const QImage image = qvariant_cast<QImage>(index.data(HistoryModel::ThumbnailRole));
     if (kind == 1 && !image.isNull()) {
@@ -200,10 +212,12 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         } else {
             const bool markdown = index.data(HistoryModel::CardMarkdownRole).toBool();
             const QColor textColor = palette.color(QPalette::Text);
-            // 包含内容、宽度、字体和主题的有界缓存，编辑及缩放不会复用旧布局。
+            // 用内容哈希和布局元数据作缓存键，避免每帧拼接整段富文本源码。
             const QString key = index.data(HistoryModel::IdRole).toString() + QLatin1Char('|')
-                + QString::number(left.width()) + QLatin1Char('|') + option.font.toString()
-                + textColor.name(QColor::HexArgb) + (markdown ? QLatin1Char('M') : QLatin1Char('H')) + source;
+                + QString::number(left.width()) + QLatin1Char('|')
+                + QString::number(source.size()) + QLatin1Char('|')
+                + QString::number(qHash(source)) + QLatin1Char('|')
+                + option.font.key() + textColor.name(QColor::HexArgb) + (markdown ? QLatin1Char('M') : QLatin1Char('H'));
             auto *document = textDocuments_.object(key);
             if (!document) {
                 document = new CardTextDocument;
@@ -212,40 +226,51 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
                 document->setDefaultFont(option.font);
                 if (markdown) document->setMarkdown(source);
                 else document->setHtml(source);
-                // 保留强调、列表和代码字体，统一字号及颜色以适配卡片和深浅主题。
+                // 保留文字背景、强调和代码字体，统一字号并按实际底色校正文字对比度。
                 QTextCursor cursor(document);
                 cursor.select(QTextCursor::Document);
-                QTextCharFormat textFormat;
-                textFormat.setForeground(textColor);
-                textFormat.setBackground(Qt::transparent);
-                textFormat.setFontPointSize(QFontInfo(option.font).pointSizeF());
-                cursor.mergeCharFormat(textFormat);
+                QTextCharFormat sizeFormat;
+                sizeFormat.setFontPointSize(QFontInfo(option.font).pointSizeF());
+                cursor.mergeCharFormat(sizeFormat);
+                struct InkSpan { int position; int length; QColor color; };
+                QList<InkSpan> inkChanges;
                 for (auto block = document->begin(); block.isValid(); block = block.next()) {
                     QTextCursor blockCursor(block);
-                    auto format = block.blockFormat();
-                    format.setTopMargin(0);
-                    format.setBottomMargin(0);
-                    format.clearBackground();
-                    blockCursor.setBlockFormat(format);
-                }
-                // HTML 的背景也可能来自外层框架或表格，统一透出卡片底色。
-                QList<QTextFrame *> frames{document->rootFrame()};
-                while (!frames.isEmpty()) {
-                    auto *frame = frames.takeLast();
-                    frames.append(frame->childFrames());
-                    auto format = frame->frameFormat();
-                    format.clearBackground();
-                    frame->setFrameFormat(format);
-                    if (auto *table = qobject_cast<QTextTable *>(frame)) {
-                        for (int row = 0; row < table->rows(); ++row) {
-                            for (int column = 0; column < table->columns(); ++column) {
-                                auto cell = table->cellAt(row, column);
-                                auto cellFormat = cell.format();
-                                cellFormat.clearBackground();
-                                cell.setFormat(cellFormat);
+                    auto blockFormat = block.blockFormat();
+                    blockFormat.setTopMargin(0);
+                    blockFormat.setBottomMargin(0);
+                    blockCursor.setBlockFormat(blockFormat);
+                    const QBrush blockBg = blockFormat.background();
+                    for (auto it = block.begin(); !it.atEnd(); ++it) {
+                        const auto fragment = it.fragment();
+                        if (!fragment.isValid()) continue;
+                        const auto charFormat = fragment.charFormat();
+                        const QBrush charBg = charFormat.background();
+                        const bool hasBg = (charBg.style() != Qt::NoBrush && charBg.color().alpha() > 0)
+                            || (blockBg.style() != Qt::NoBrush && blockBg.color().alpha() > 0);
+                        QColor targetInk = textColor;
+                        if (hasBg) {
+                            const QColor bg = (charBg.style() != Qt::NoBrush && charBg.color().alpha() > 0)
+                                ? charBg.color() : blockBg.color();
+                            const bool lightBg = (0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue()) > 140.0;
+                            const QColor original = charFormat.foreground().style() != Qt::NoBrush
+                                ? charFormat.foreground().color() : QColor();
+                            if (original.isValid() && qAbs(original.lightness() - bg.lightness()) >= 96) {
+                                targetInk = original;
+                            } else {
+                                targetInk = lightBg ? QColor("#1F1F1F") : QColor("#F2F2F2");
                             }
                         }
+                        inkChanges.push_back({fragment.position(), fragment.length(), targetInk});
                     }
+                }
+                for (const auto &change : inkChanges) {
+                    QTextCursor spanCursor(document);
+                    spanCursor.setPosition(change.position);
+                    spanCursor.setPosition(change.position + change.length, QTextCursor::KeepAnchor);
+                    QTextCharFormat inkFormat;
+                    inkFormat.setForeground(change.color);
+                    spanCursor.mergeCharFormat(inkFormat);
                 }
                 cursor = QTextCursor(document);
                 while (!(cursor = document->find(QString(QChar::ObjectReplacementCharacter), cursor)).isNull())
@@ -264,7 +289,7 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         }
     }
 
-    const int metaY = card.top() + 42;
+    const int metaY = card.top() + 36;
     const QRect timeRect(card.right() - 9 - timeWidth + 1, metaY, timeWidth, 14);
     const QRect formatRect(timeRect.left() - formatWidth, metaY, qMax(0, formatWidth - 6), 14);
     const auto drawBadge = [&](const QRect &rect, const QString &text) {
@@ -273,15 +298,18 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         painter->drawRoundedRect(rect, 3, 3);
         painter->setFont(formatFont);
         painter->setPen(palette.color(QPalette::PlaceholderText));
-        painter->drawText(rect, Qt::AlignCenter, QFontMetrics(formatFont).elidedText(text, Qt::ElideRight, qMax(0, rect.width() - 4)));
+        painter->drawText(rect, Qt::AlignCenter, formatMetrics.elidedText(text, Qt::ElideRight, qMax(0, rect.width() - 4)));
     };
     if (!format.isEmpty()) drawBadge(formatRect, format);
     painter->setFont(detailFont);
     painter->setPen(palette.color(QPalette::PlaceholderText));
     painter->drawText(timeRect, Qt::AlignRight | Qt::AlignVCenter, time);
-    QFont iconFont;
-    iconFont.setFamilies({QStringLiteral("Segoe Fluent Icons"), QStringLiteral("Segoe MDL2 Assets")});
-    iconFont.setPixelSize(14);
+    static const QFont iconFont = [] {
+        QFont font;
+        font.setFamilies({QStringLiteral("Segoe Fluent Icons"), QStringLiteral("Segoe MDL2 Assets")});
+        font.setPixelSize(13);
+        return font;
+    }();
     painter->setFont(iconFont);
     const auto *view = qobject_cast<const QAbstractItemView *>(parent());
     const QPoint cursor = view ? view->viewport()->mapFromGlobal(QCursor::pos()) : QPoint(-1, -1);

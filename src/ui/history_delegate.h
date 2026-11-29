@@ -4,6 +4,7 @@
 
 #include <QStyledItemDelegate>
 #include <QCache>
+#include <QHash>
 #include <QTextDocument>
 
 class HistoryDelegate final : public QStyledItemDelegate {
@@ -25,4 +26,5 @@ signals:
 private:
     QString activePreviewId_;
     mutable QCache<QString, QTextDocument> textDocuments_{16};
+    mutable QHash<qint64, QString> timeLabels_;
 };

@@ -12,6 +12,7 @@
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QComboBox>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QFutureWatcher>
@@ -37,7 +38,9 @@
 #include <QStackedWidget>
 #include <QWheelEvent>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyledItemDelegate>
@@ -451,6 +454,7 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
 #endif
     auto *monitorHeading = new QLabel(AppLocalization::get(QStringLiteral("SettingsMonitoringSectionText")), general);
     monitorHeading->setObjectName(QStringLiteral("SectionHeading"));
+    monitorHeading->setProperty("LocalizationKey", QStringLiteral("SettingsMonitoringSectionText"));
     pageLayout(general)->addWidget(monitorHeading);
     monitorText_ = new oclero::qlementine::Switch(general);
     monitorImages_ = new oclero::qlementine::Switch(general);
@@ -462,6 +466,7 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     addCard(general, QStringLiteral("SettingsNormalizeUnicodeHeader"), QStringLiteral("SettingsNormalizeUnicodeDescription"), normalizeUnicodeText_);
     auto *appearanceHeading = new QLabel(AppLocalization::get(QStringLiteral("SettingsAppearanceSectionText")), general);
     appearanceHeading->setObjectName(QStringLiteral("SectionHeading"));
+    appearanceHeading->setProperty("LocalizationKey", QStringLiteral("SettingsAppearanceSectionText"));
     pageLayout(general)->addWidget(appearanceHeading);
     theme_ = new SettingsComboBox(general);
     theme_->addItem(themeLabel(QStringLiteral("System")), QStringLiteral("System"));
@@ -647,7 +652,17 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
         view->viewport()->setAutoFillBackground(false);
         view->setItemDelegate(new SettingsComboDelegate(view));
         combo->setMaxVisibleItems(combo->count());
-        connect(combo, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) persist(); });
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, combo] {
+            if (loading_) return;
+            if (combo == theme_) {
+                // 等下拉弹层完全关闭并退出本次点击事件后再切主题，避免弹层在关闭前重绘成新配色。
+                combo->hidePopup();
+                if (auto *popup = combo->view()->parentWidget()) popup->hide();
+                QTimer::singleShot(0, this, [this] { persist(); });
+                return;
+            }
+            persist();
+        });
     }
     applyTheme();
 }
@@ -892,6 +907,10 @@ void SettingsDialog::refreshLocalization() {
     if (auto *close = findChild<QToolButton *>(QStringLiteral("SettingsClosePanel"))) {
         close->setToolTip(AppLocalization::get(QStringLiteral("SettingsClosePanel")));
         close->setAccessibleName(close->toolTip());
+    }
+    if (auto *brand = findChild<QLabel *>(QStringLiteral("AboutBrand"))) {
+        brand->setText(QStringLiteral("%1\n%2").arg(
+            AppLocalization::get(QStringLiteral("ApplicationDisplayName")), QCoreApplication::applicationVersion()));
     }
 }
 
@@ -1138,8 +1157,8 @@ void SettingsDialog::exportBackup() {
         setEnabled(true);
         emit storageOperationFinished(false);
         if (error.isEmpty())
-            QMessageBox::information(this, AppLocalization::get(QStringLiteral("BackupExportedTitle")),
-                                     AppLocalization::get(QStringLiteral("BackupExportedMessage")));
+            QToolTip::showText(QCursor::pos(), AppLocalization::get(QStringLiteral("BackupExportedMessage")),
+                               this, rect(), 2800);
         else
             QMessageBox::warning(this, AppLocalization::get(QStringLiteral("BackupExportFailed")), error);
     });

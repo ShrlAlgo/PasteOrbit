@@ -99,15 +99,22 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const {
         if (!quickPasteEnabled_ || index.row() >= 9) return {};
         return index.row() + 1;
     }
-    case Qt::SizeHintRole: return QSize(1, 76);
+    case Qt::SizeHintRole: return QSize(1, 64);
     default: return {};
     }
+}
+
+void HistoryModel::rebuildRowIndex() {
+    rowIndex_.clear();
+    rowIndex_.reserve(items_.size());
+    for (int i = 0; i < items_.size(); ++i) rowIndex_.insert(items_.at(i).id, i);
 }
 
 void HistoryModel::setFirstPage(const HistoryPage &page) {
     cancelThumbnailLoads();
     beginResetModel();
     items_ = page.items;
+    rebuildRowIndex();
     thumbnails_.clear();
     cardTexts_.clear();
     markdownCards_.clear();
@@ -116,16 +123,16 @@ void HistoryModel::setFirstPage(const HistoryPage &page) {
 }
 
 void HistoryModel::appendPage(const HistoryPage &page) {
-    QSet<QString> known;
-    known.reserve(items_.size());
-    for (const auto &item : items_) known.insert(item.id);
     QVector<HistoryItem> additions;
     additions.reserve(page.items.size());
-    for (const auto &item : page.items) if (!known.contains(item.id)) additions.push_back(item);
+    for (const auto &item : page.items) if (!rowIndex_.contains(item.id)) additions.push_back(item);
     if (additions.isEmpty()) return;
     const int first = items_.size();
     beginInsertRows({}, first, first + additions.size() - 1);
-    for (auto &item : additions) items_.push_back(std::move(item));
+    for (auto &item : additions) {
+        rowIndex_.insert(item.id, items_.size());
+        items_.push_back(std::move(item));
+    }
     endInsertRows();
 }
 
@@ -134,8 +141,7 @@ const HistoryItem *HistoryModel::itemAt(int row) const {
 }
 
 int HistoryModel::rowForId(const QString &id) const {
-    for (int i = 0; i < items_.size(); ++i) if (items_.at(i).id == id) return i;
-    return -1;
+    return rowIndex_.value(id, -1);
 }
 
 int HistoryModel::quickPasteRow(int number) const {
@@ -201,6 +207,7 @@ void HistoryModel::remove(const QString &id) {
     visibleIds_.remove(id);
     if (const auto cancelled = thumbnailLoads_.take(id)) cancelled->storeRelaxed(true);
     items_.removeAt(row);
+    rebuildRowIndex();
     endRemoveRows();
 }
 
@@ -211,24 +218,33 @@ void HistoryModel::setVisibleRows(int first, int last) {
             nowVisible.insert(items_.at(row).id);
         }
     }
+    // 离开视口时只取消未完成的后台任务，保留近期小缓存避免来回滚动重复读库和解密。
     for (const auto &id : std::as_const(visibleIds_)) {
         if (!nowVisible.contains(id)) {
-            thumbnails_.remove(id);
-            cardTexts_.remove(id);
-            markdownCards_.remove(id);
             if (const auto cancelled = thumbnailLoads_.take(id)) cancelled->storeRelaxed(true);
-            const int row = rowForId(id);
-            if (row >= 0) emit dataChanged(index(row), index(row), {ThumbnailRole, FormatRole, CardTextRole, CardMarkdownRole});
+        }
+    }
+    if (thumbnails_.size() > 64) {
+        for (auto it = thumbnails_.begin(); it != thumbnails_.end();) {
+            if (!nowVisible.contains(it.key())) {
+                cardTexts_.remove(it.key());
+                markdownCards_.remove(it.key());
+                it = thumbnails_.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
     visibleIds_ = std::move(nowVisible);
     // 只取消移出视口的请求，仍可见卡片继续复用正在读取的任务。
     for (const auto &id : std::as_const(visibleIds_)) {
-        const auto &item = items_.at(rowForId(id));
+        const int row = rowForId(id);
+        if (row < 0) continue;
+        const auto &item = items_.at(row);
         if (thumbnails_.contains(id) || thumbnailLoads_.contains(id)) continue;
         const auto cancelled = QSharedPointer<QAtomicInteger<bool>>::create(false);
         thumbnailLoads_.insert(id, cancelled);
-        const int kind = items_.at(rowForId(id)).kind;
+        const int kind = item.kind;
         const QString format = item.formatLabel;
         const qint64 contentSize = item.contentSize;
         auto *watcher = new QFutureWatcher<ThumbnailResult>(this);
@@ -280,19 +296,17 @@ void HistoryModel::setVisibleRows(int first, int last) {
             buffer.setData(bytes);
             if (!buffer.open(QIODevice::ReadOnly)) return ThumbnailResult{id, {}};
             QImageReader reader(&buffer);
-            if (reader.size().isValid()) reader.setScaledSize(reader.size().scaled(300, 56, Qt::KeepAspectRatio));
+            if (reader.size().isValid()) reader.setScaledSize(reader.size().scaled(300, 46, Qt::KeepAspectRatio));
             return ThumbnailResult{id, reader.read(), label};
         }));
     }
 }
 
 void HistoryModel::releaseThumbnails() {
-    // 面板隐藏或开始恢复备份时，让尚未执行的缩略图任务直接退出。
+    // 面板隐藏或开始恢复备份时，让尚未执行的缩略图任务直接退出并释放缓存。
     cancelThumbnailLoads();
     visibleIds_.clear();
-    if (thumbnails_.isEmpty()) return;
     thumbnails_.clear();
     cardTexts_.clear();
     markdownCards_.clear();
-    if (!items_.isEmpty()) emit dataChanged(index(0), index(items_.size() - 1), {ThumbnailRole, FormatRole, CardTextRole, CardMarkdownRole});
 }

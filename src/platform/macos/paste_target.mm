@@ -55,7 +55,8 @@ bool prepare(quintptr process, bool) {
 }
 
 Result send(quintptr process, quintptr, bool, bool, bool copy) {
-    if (!AXIsProcessTrusted() || MacIntegration::foregroundApplication() != process) return Result::Failed;
+    if (!AXIsProcessTrusted()) return Result::Failed;
+    if (MacIntegration::foregroundApplication() != process) return Result::WaitingForTarget;
     const auto flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
     if (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift))
         return Result::WaitingForModifiers;
