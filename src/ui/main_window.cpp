@@ -3083,6 +3083,64 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
             for (const auto &path : paths) if (path.isString()) urls.push_back(QUrl::fromLocalFile(path.toString()));
             mime->setUrls(urls);
         }
+        struct ClipboardSnapshot {
+            bool hasUrls = false;
+            QList<QUrl> urls;
+            bool hasImage = false;
+            QImage image;
+            QString imageMime;
+            QByteArray imageBytes;
+            bool hasText = false;
+            QString text;
+            bool hasHtml = false;
+            QString html;
+            QByteArray rtf;
+            QByteArray markdown;
+
+            bool isEmpty() const {
+                return !hasUrls && !hasImage && !hasText && !hasHtml && rtf.isEmpty() && markdown.isEmpty();
+            }
+        };
+        std::shared_ptr<ClipboardSnapshot> previousClipboard;
+        if (settings_.restoreClipboardAfterPaste) {
+            if (const auto *current = QApplication::clipboard()->mimeData()) {
+                auto snapshot = std::make_shared<ClipboardSnapshot>();
+                if (current->hasUrls()) {
+                    snapshot->urls = current->urls();
+                    snapshot->hasUrls = !snapshot->urls.isEmpty();
+                }
+                if (current->hasImage()) {
+                    const QImage imageData = qvariant_cast<QImage>(current->imageData());
+                    if (!imageData.isNull()) {
+                        snapshot->hasImage = true;
+                        snapshot->image = imageData;
+                        for (const auto *type : {"image/png", "image/jpeg", "image/gif", "image/bmp"}) {
+                            const QString format = QString::fromLatin1(type);
+                            if (current->hasFormat(format)) {
+                                const QByteArray bytes = current->data(format);
+                                if (!bytes.isEmpty() && bytes.size() <= 20 * 1024 * 1024) {
+                                    snapshot->imageMime = format;
+                                    snapshot->imageBytes = bytes;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (current->hasText()) {
+                    snapshot->hasText = true;
+                    snapshot->text = current->text();
+                }
+                if (current->hasHtml()) {
+                    snapshot->hasHtml = true;
+                    snapshot->html = current->html();
+                }
+                if (current->hasFormat(QStringLiteral("text/rtf"))) snapshot->rtf = current->data(QStringLiteral("text/rtf"));
+                else if (current->hasFormat(WindowsRtfMime)) snapshot->rtf = current->data(WindowsRtfMime);
+                if (current->hasFormat(QStringLiteral("text/markdown"))) snapshot->markdown = current->data(QStringLiteral("text/markdown"));
+                if (!snapshot->isEmpty()) previousClipboard = std::move(snapshot);
+            }
+        }
         QApplication::clipboard()->setMimeData(mime);
         ownClipboardSequence_ = clipboardSequence();
         lastClipboardSequence_ = ownClipboardSequence_;
@@ -3102,7 +3160,9 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
         auto *timer = new QTimer(this);
         timer->setInterval(10);
         auto attempts = std::make_shared<int>(0);
+        const int restoreDelayMs = (item.kind == 1 && !asFile) ? 600 : 350;
         connect(timer, &QTimer::timeout, this, [this, timer, attempts, target, targetFocus, targetKeptFocus, id, keepPanel, queued, completion,
+                                              previousClipboard, restoreDelayMs,
                                               directTextPaste = item.kind == 0 && !asFile,
                                               generation = pasteGeneration_->loadRelaxed(), pasteSequence] {
             if (generation != pasteGeneration_->loadRelaxed() || clipboardSequence() != pasteSequence) {
@@ -3117,6 +3177,30 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
             if (result != PasteTarget::Result::Sent) {
                 showStatus(AppLocalization::get(QStringLiteral("ContentRestoredManualPaste")));
                 return;
+            }
+            if (previousClipboard) {
+                // 等待目标窗口读完本次粘贴内容后再写回原剪贴板；若期间剪贴板已变化则放弃恢复。
+                QTimer::singleShot(restoreDelayMs, this, [this, previousClipboard, pasteSequence] {
+                    if (clipboardSequence() != pasteSequence) return;
+                    auto *restored = new QMimeData();
+                    if (previousClipboard->hasUrls) restored->setUrls(previousClipboard->urls);
+                    if (previousClipboard->hasImage) {
+                        restored->setImageData(previousClipboard->image);
+                        if (!previousClipboard->imageMime.isEmpty())
+                            restored->setData(previousClipboard->imageMime, previousClipboard->imageBytes);
+                    }
+                    if (previousClipboard->hasText) restored->setText(previousClipboard->text);
+                    if (previousClipboard->hasHtml) restored->setHtml(previousClipboard->html);
+                    if (!previousClipboard->rtf.isEmpty()) {
+                        restored->setData(QStringLiteral("text/rtf"), previousClipboard->rtf);
+                        restored->setData(WindowsRtfMime, previousClipboard->rtf);
+                    }
+                    if (!previousClipboard->markdown.isEmpty())
+                        restored->setData(QStringLiteral("text/markdown"), previousClipboard->markdown);
+                    QApplication::clipboard()->setMimeData(restored);
+                    ownClipboardSequence_ = clipboardSequence();
+                    lastClipboardSequence_ = ownClipboardSequence_;
+                });
             }
             if (queued && !sequenceQueue_.isEmpty() && sequenceQueue_.first().id == id) {
                 sequenceQueue_.removeFirst();
