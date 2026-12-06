@@ -6,9 +6,11 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QSaveFile>
-#include <QStorageInfo>
 #include <QSysInfo>
+#include <QTemporaryFile>
 #include <QUuid>
+
+#include <sys/mount.h>
 
 namespace {
 QString applicationBundle() {
@@ -26,8 +28,15 @@ QString applicationBundle() {
 namespace MacIntegration {
 bool canUpdateApplication() {
     const QString bundle = applicationBundle();
-    return !bundle.isEmpty() && !QStorageInfo(bundle).isReadOnly()
-        && QFileInfo(QFileInfo(bundle).absolutePath()).isWritable();
+    if (bundle.isEmpty() || bundle.contains(QStringLiteral("/AppTranslocation/"))) return false;
+    const QString directory = QFileInfo(bundle).absolutePath();
+    // macOS APFS Firmlink 会让 QStorageInfo("/Applications/...") 误判为只读根卷，改用 statfs 和实际试写验证。
+    struct statfs volume{};
+    if (statfs(QFile::encodeName(directory).constData(), &volume) != 0
+        || (volume.f_flags & MNT_RDONLY) != 0) return false;
+    if (!QFileInfo(directory).isWritable()) return false;
+    QTemporaryFile probe(QDir(directory).filePath(QStringLiteral(".PasteOrbit-write-check.XXXXXX")));
+    return probe.open();
 }
 
 bool startUpdate(const QString &imagePath, const QString &version, const QString &failureMessage) {
