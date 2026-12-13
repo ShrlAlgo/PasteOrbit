@@ -54,6 +54,7 @@ private:
     QAbstractButton *monitorText_ = nullptr;
     QAbstractButton *normalizeUnicodeText_ = nullptr;
     QAbstractButton *restoreClipboardAfterPaste_ = nullptr;
+    QAbstractButton *moveToTopAfterPaste_ = nullptr;
     QAbstractButton *monitorImages_ = nullptr;
     QAbstractButton *monitorFiles_ = nullptr;
     QAbstractButton *interceptWinV_ = nullptr;

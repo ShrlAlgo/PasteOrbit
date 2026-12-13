@@ -146,16 +146,19 @@
   <data name="CollapsePreview" xml:space="preserve"><value>关闭查看窗口</value></data>
   <data name="PreviewContent" xml:space="preserve"><value>查看内容</value></data>
   <data name="EditViewedText" xml:space="preserve"><value>编辑</value></data>
-  <data name="EditViewedPlainText" xml:space="preserve"><value>按纯文本编辑</value></data>
+  <data name="FinishEditing" xml:space="preserve"><value>完成编辑</value></data>
+  <data name="FinishEditingHint" xml:space="preserve"><value>保存修改到当前记录并返回预览，不自动粘贴。</value></data>
+  <data name="CancelEditing" xml:space="preserve"><value>取消编辑</value></data>
+  <data name="CancelEditingHint" xml:space="preserve"><value>放弃本次修改，返回上次保存的预览。</value></data>
   <data name="PasteEditedText" xml:space="preserve"><value>粘贴</value></data>
-  <data name="EditViewedTextHint" xml:space="preserve"><value>“粘贴”不改历史；“替换并粘贴”会保存修改。未保存的修改在关闭或切换时丢弃。</value></data>
-  <data name="ReplaceOriginalRecord" xml:space="preserve"><value>替换并粘贴</value></data>
-  <data name="ReplaceOriginalRecordHint" xml:space="preserve"><value>保存编辑内容后粘贴，保留来源和收藏状态；保存失败则不粘贴。</value></data>
-  <data name="OriginalRecordReplaced" xml:space="preserve"><value>已替换原记录</value></data>
-  <data name="ReplaceRecordInvalid" xml:space="preserve"><value>内容为空，无法替换。</value></data>
-  <data name="ReplaceRecordMissing" xml:space="preserve"><value>原文本记录已不存在，无法替换。</value></data>
-  <data name="ReplaceRecordDuplicate" xml:space="preserve"><value>已有相同内容的历史记录，未替换。</value></data>
-  <data name="RtfEditNotice" xml:space="preserve"><value>暂不支持 RTF 保格式编辑，粘贴和替换时使用纯文本。</value></data>
+  <data name="PasteEditedTextHint" xml:space="preserve"><value>粘贴当前已保存的记录。</value></data>
+  <data name="EditViewedTextHint" xml:space="preserve"><value>点击“完成编辑”保存修改。关闭或切换记录会丢弃未保存的修改。</value></data>
+  <data name="ReplaceRecordInvalid" xml:space="preserve"><value>内容为空，无法保存。</value></data>
+  <data name="ReplaceRecordMissing" xml:space="preserve"><value>原文本记录已不存在，无法保存。</value></data>
+  <data name="ReplaceRecordDuplicate" xml:space="preserve"><value>已有相同内容的历史记录，未保存修改。</value></data>
+  <data name="TableEditNotice" xml:space="preserve"><value>用制表符分列，换行分行。完成编辑会以纯文本保存修改，不保留原样式和图片。</value></data>
+  <data name="InvalidTableEdit" xml:space="preserve"><value>无法还原表格。请用 Tab 分列，保持每行列数一致，并检查双引号是否成对。</value></data>
+  <data name="PlainEditNotice" xml:space="preserve"><value>按纯文本编辑。完成编辑会将修改保存到原记录，不保留原格式和图片。</value></data>
   <data name="ItemPinned" xml:space="preserve"><value>记录已收藏</value></data>
   <data name="ItemUnpinned" xml:space="preserve"><value>已取消记录收藏</value></data>
   <data name="ItemDeleted" xml:space="preserve"><value>记录已删除</value></data>
@@ -382,6 +385,8 @@
   <data name="SettingsNormalizeUnicodeDescription" xml:space="preserve"><value>修复纯文本和网页文字中的拆字问题</value></data>
   <data name="SettingsRestoreClipboardAfterPasteHeader" xml:space="preserve"><value>粘贴后恢复原剪贴板</value></data>
   <data name="SettingsRestoreClipboardAfterPasteDescription" xml:space="preserve"><value>自动粘贴完成后恢复之前的常规剪贴板内容</value></data>
+  <data name="SettingsMoveToTopAfterPasteHeader" xml:space="preserve"><value>粘贴后将条目移到最前</value></data>
+  <data name="SettingsMoveToTopAfterPasteDescription" xml:space="preserve"><value>关闭后，粘贴不会改变条目在历史列表中的位置。</value></data>
   <data name="MacManualPasteHint" xml:space="preserve"><value>内容已复制，可手动粘贴。如需自动粘贴，请在“系统设置 → 隐私与安全性 → 辅助功能”中允许贴环。</value></data>
   <data name="SequenceCopyTitle" xml:space="preserve"><value>顺序复制</value></data>
   <data name="SequencePasteTitle" xml:space="preserve"><value>顺序粘贴</value></data>

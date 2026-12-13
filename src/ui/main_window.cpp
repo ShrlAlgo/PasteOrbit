@@ -1508,7 +1508,7 @@ void MainWindow::sequencePaste() {
     if (!PasteTarget::capture((quintptr)target)) return;
     capturePasteTarget(target);
     sequencePasting_ = true;
-    pasteRecord(sequenceQueue_.first().id, false, false, std::nullopt, true);
+    pasteRecord(sequenceQueue_.first().id, false, false, true);
 }
 
 void MainWindow::updateWinVHook() {
@@ -2985,7 +2985,7 @@ void MainWindow::cleanupPasteFiles() {
     });
 }
 
-void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std::optional<QByteArray> editedContent, bool queued) {
+void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, bool queued) {
     // 操作完成、失败或被取消时都释放顺序粘贴锁，避免异步返回后卡住队列。
     const auto completion = QSharedPointer<int>(new int(0), [guard = QPointer<MainWindow>(this), queued](int *value) {
         if (guard && queued) guard->sequencePasting_ = false;
@@ -2997,7 +2997,6 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
     const auto *itemPointer = queued && !sequenceQueue_.isEmpty() ? &sequenceQueue_.first() : model_->itemAt(row);
     if (!itemPointer) return;
     const HistoryItem item = *itemPointer;
-    if (editedContent && item.kind != 0) return;
     if (asFile && item.kind == 2) return;
     const int generation = pasteGeneration_->fetchAndAddRelaxed(1) + 1;
     auto target = targetWindow_;
@@ -3205,6 +3204,8 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
             if (queued && !sequenceQueue_.isEmpty() && sequenceQueue_.first().id == id) {
                 sequenceQueue_.removeFirst();
             }
+            // 保持原顺序时不更新时间，也不滚动历史列表。
+            if (!settings_.moveToTopAfterPaste) return;
             const QString path = databasePath_;
             auto *touchWatcher = new QFutureWatcher<QString>(this);
             connect(touchWatcher, &QFutureWatcher<QString>::finished, this, [this, touchWatcher] {
@@ -3225,11 +3226,11 @@ void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, std
         QTimer::singleShot(100, this, [timer] { timer->start(); });
     });
     const auto generationState = pasteGeneration_;
-    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, item, plainText, asFile, generationState, generation, editedContent] {
+    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, item, plainText, asFile, generationState, generation] {
         PasteResult result;
         result.item = item;
         if (generationState->loadRelaxed() != generation) return result;
-        result.content = editedContent ? *editedContent : HistoryStore(path).content(item.id);
+        result.content = HistoryStore(path).content(item.id);
         if (generationState->loadRelaxed() != generation) return result;
         if (item.kind == 2) {
             QStringList paths;

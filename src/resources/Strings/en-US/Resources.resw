@@ -146,16 +146,19 @@
   <data name="CollapsePreview" xml:space="preserve"><value>Close viewer</value></data>
   <data name="PreviewContent" xml:space="preserve"><value>View content</value></data>
   <data name="EditViewedText" xml:space="preserve"><value>Edit</value></data>
-  <data name="EditViewedPlainText" xml:space="preserve"><value>Edit as plain text</value></data>
+  <data name="FinishEditing" xml:space="preserve"><value>Done</value></data>
+  <data name="FinishEditingHint" xml:space="preserve"><value>Save changes to this record and return to the preview without pasting.</value></data>
+  <data name="CancelEditing" xml:space="preserve"><value>Cancel</value></data>
+  <data name="CancelEditingHint" xml:space="preserve"><value>Discard these changes and return to the last saved preview.</value></data>
   <data name="PasteEditedText" xml:space="preserve"><value>Paste</value></data>
-  <data name="EditViewedTextHint" xml:space="preserve"><value>Paste leaves history unchanged; Replace and paste saves edits. Unsaved edits are discarded when closing or switching items.</value></data>
-  <data name="ReplaceOriginalRecord" xml:space="preserve"><value>Replace and paste</value></data>
-  <data name="ReplaceOriginalRecordHint" xml:space="preserve"><value>Save edits, then paste. Keeps the source and favorite status. Does not paste if saving fails.</value></data>
-  <data name="OriginalRecordReplaced" xml:space="preserve"><value>Original record replaced</value></data>
-  <data name="ReplaceRecordInvalid" xml:space="preserve"><value>Cannot replace with empty content.</value></data>
+  <data name="PasteEditedTextHint" xml:space="preserve"><value>Paste the saved record.</value></data>
+  <data name="EditViewedTextHint" xml:space="preserve"><value>Click Done to save changes. Closing or switching records discards unsaved edits.</value></data>
+  <data name="ReplaceRecordInvalid" xml:space="preserve"><value>Cannot save empty content.</value></data>
   <data name="ReplaceRecordMissing" xml:space="preserve"><value>The original text record no longer exists.</value></data>
-  <data name="ReplaceRecordDuplicate" xml:space="preserve"><value>An identical history record already exists. Nothing was replaced.</value></data>
-  <data name="RtfEditNotice" xml:space="preserve"><value>RTF formatting cannot be preserved when editing. Paste and replace use plain text.</value></data>
+  <data name="ReplaceRecordDuplicate" xml:space="preserve"><value>An identical history record already exists. Changes were not saved.</value></data>
+  <data name="TableEditNotice" xml:space="preserve"><value>Use tabs between cells and new lines between rows. Done saves changes as plain text without the original styles or images.</value></data>
+  <data name="InvalidTableEdit" xml:space="preserve"><value>Cannot preview the table. Use tabs between cells, keep the same number of columns in each row, and check for unmatched quotes.</value></data>
+  <data name="PlainEditNotice" xml:space="preserve"><value>Edit as plain text. Done saves changes to the original record without formatting or images.</value></data>
   <data name="ItemPinned" xml:space="preserve"><value>Added to favorites</value></data>
   <data name="ItemUnpinned" xml:space="preserve"><value>Removed from favorites</value></data>
   <data name="ItemDeleted" xml:space="preserve"><value>Item deleted</value></data>
@@ -382,6 +385,8 @@
   <data name="SettingsNormalizeUnicodeDescription" xml:space="preserve"><value>Fix decomposed characters in plain text and HTML.</value></data>
   <data name="SettingsRestoreClipboardAfterPasteHeader" xml:space="preserve"><value>Restore clipboard after paste</value></data>
   <data name="SettingsRestoreClipboardAfterPasteDescription" xml:space="preserve"><value>Restore the previous standard clipboard content after auto-paste.</value></data>
+  <data name="SettingsMoveToTopAfterPasteHeader" xml:space="preserve"><value>Move items to the top after pasting</value></data>
+  <data name="SettingsMoveToTopAfterPasteDescription" xml:space="preserve"><value>Turn off to keep pasted items in their original position in history.</value></data>
   <data name="MacManualPasteHint" xml:space="preserve"><value>Content copied. Paste manually, or allow PasteOrbit in System Settings → Privacy &amp; Security → Accessibility to enable automatic pasting.</value></data>
   <data name="SequenceCopyTitle" xml:space="preserve"><value>Sequential copy</value></data>
   <data name="SequencePasteTitle" xml:space="preserve"><value>Sequential paste</value></data>

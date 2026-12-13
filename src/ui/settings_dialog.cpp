@@ -461,12 +461,15 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     monitorFiles_ = new oclero::qlementine::Switch(general);
     normalizeUnicodeText_ = new oclero::qlementine::Switch(general);
     restoreClipboardAfterPaste_ = new oclero::qlementine::Switch(general);
+    moveToTopAfterPaste_ = new oclero::qlementine::Switch(general);
     addCard(general, QStringLiteral("SettingsMonitorTextCardHeader"), {}, monitorText_);
     addCard(general, QStringLiteral("SettingsMonitorImagesCardHeader"), {}, monitorImages_);
     addCard(general, QStringLiteral("SettingsMonitorFilesCardHeader"), {}, monitorFiles_);
     addCard(general, QStringLiteral("SettingsNormalizeUnicodeHeader"), QStringLiteral("SettingsNormalizeUnicodeDescription"), normalizeUnicodeText_);
     addCard(general, QStringLiteral("SettingsRestoreClipboardAfterPasteHeader"),
             QStringLiteral("SettingsRestoreClipboardAfterPasteDescription"), restoreClipboardAfterPaste_);
+    addCard(general, QStringLiteral("SettingsMoveToTopAfterPasteHeader"),
+            QStringLiteral("SettingsMoveToTopAfterPasteDescription"), moveToTopAfterPaste_);
     auto *appearanceHeading = new QLabel(AppLocalization::get(QStringLiteral("SettingsAppearanceSectionText")), general);
     appearanceHeading->setObjectName(QStringLiteral("SectionHeading"));
     appearanceHeading->setProperty("LocalizationKey", QStringLiteral("SettingsAppearanceSectionText"));
@@ -633,7 +636,7 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     loadControls(settings_);
 
     for (auto *check : {startup_, administrator_, monitorText_, monitorImages_, monitorFiles_,
-                        normalizeUnicodeText_, restoreClipboardAfterPaste_, interceptWinV_}) {
+                        normalizeUnicodeText_, restoreClipboardAfterPaste_, moveToTopAfterPaste_, interceptWinV_}) {
         connect(check, &QAbstractButton::toggled, this, [this] { if (!loading_) persist(); });
     }
     for (auto *combo : {theme_, language_, retention_, maximumEntries_}) {
@@ -811,6 +814,7 @@ void SettingsDialog::loadControls(const AppSettings &settings) {
     monitorText_->setChecked(settings.monitorText);
     normalizeUnicodeText_->setChecked(settings.normalizeUnicodeText);
     restoreClipboardAfterPaste_->setChecked(settings.restoreClipboardAfterPaste);
+    moveToTopAfterPaste_->setChecked(settings.moveToTopAfterPaste);
     monitorImages_->setChecked(settings.monitorImages);
     monitorFiles_->setChecked(settings.monitorFiles);
     interceptWinV_->setChecked(settings.interceptWindowsClipboardShortcut);
@@ -842,6 +846,7 @@ void SettingsDialog::saveControls() {
     settings_.monitorText = monitorText_->isChecked();
     settings_.normalizeUnicodeText = normalizeUnicodeText_->isChecked();
     settings_.restoreClipboardAfterPaste = restoreClipboardAfterPaste_->isChecked();
+    settings_.moveToTopAfterPaste = moveToTopAfterPaste_->isChecked();
     settings_.monitorImages = monitorImages_->isChecked();
     settings_.monitorFiles = monitorFiles_->isChecked();
     settings_.interceptWindowsClipboardShortcut = interceptWinV_->isChecked();

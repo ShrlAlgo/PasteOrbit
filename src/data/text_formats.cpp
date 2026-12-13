@@ -2,15 +2,15 @@
 
 #include <QJsonDocument>
 #include <QTextDocument>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextTable>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
-namespace {
 // Excel 的制表符文本可能包含带引号的换行、制表符及双引号。
-TextTable tabularText(const QString &text) {
-    if (!text.contains(QLatin1Char('\t'))) return {};
+TextTable parseTableText(const QString &text, bool allowSingleColumn) {
+    if (!allowSingleColumn && !text.contains(QLatin1Char('\t'))) return {};
     TextTable rows;
     QStringList row;
     QString cell;
@@ -37,22 +37,13 @@ TextTable tabularText(const QString &text) {
     }
     if (quoted) return {};
     if (!row.isEmpty() || !cell.isEmpty() || closed) { row.append(cell); rows.append(row); }
-    if (rows.isEmpty() || rows.first().size() < 2) return {};
+    if (rows.isEmpty() || (!allowSingleColumn && rows.first().size() < 2)) return {};
     for (const auto &values : rows) if (values.size() != rows.first().size()) return {};
     return rows;
 }
-}
 
-TextTable clipboardTable(const QString &text, const QString &html) {
-    // 优先使用 Excel 提供的单元格文本，避免富文本布局改变空格和换行。
-    const auto plain = tabularText(text);
-    if (!plain.isEmpty()) return plain;
-    if (!html.contains(QStringLiteral("<table"), Qt::CaseInsensitive)) return {};
-    class TableDocument final : public QTextDocument {
-        QVariant loadResource(int, const QUrl &) override { return {}; }
-    } document;
-    document.setHtml(html);
-    const auto frames = document.rootFrame()->childFrames();
+static TextTable documentTable(const QTextDocument *document) {
+    const auto frames = document->rootFrame()->childFrames();
     if (frames.size() != 1) return {};
     const auto *table = qobject_cast<QTextTable *>(frames.first());
     if (!table || !table->childFrames().isEmpty()) return {};
@@ -75,6 +66,36 @@ TextTable clipboardTable(const QString &text, const QString &html) {
     return rows;
 }
 
+TextTable clipboardTable(const QString &text, const QString &html) {
+    // 优先使用 Excel 提供的单元格文本，避免富文本布局改变空格和换行。
+    const auto plain = parseTableText(text);
+    if (!plain.isEmpty()) return plain;
+    if (!html.contains(QStringLiteral("<table"), Qt::CaseInsensitive)) return {};
+    class TableDocument final : public QTextDocument {
+        QVariant loadResource(int, const QUrl &) override { return {}; }
+    } document;
+    document.setHtml(html);
+    return documentTable(&document);
+}
+
+// 网页表格常依赖外部 CSS，Qt 导入后需要在预览文档内补齐网格和留白。
+void stylePreviewTables(QTextDocument *document, const QColor &textColor) {
+    QColor grid = textColor;
+    grid.setAlpha(90);
+    for (auto *frame : document->rootFrame()->childFrames()) {
+        auto *table = qobject_cast<QTextTable *>(frame);
+        if (!table) continue;
+        auto format = table->format();
+        format.setBorderCollapse(false);
+        format.setBorder(1);
+        format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+        format.setBorderBrush(grid);
+        format.setCellSpacing(0);
+        format.setCellPadding(5);
+        table->setFormat(format);
+    }
+}
+
 QString tablePreviewHtml(const TextTable &table) {
     QString html = QStringLiteral("<table border=\"1\" cellspacing=\"0\" cellpadding=\"5\">");
     for (const auto &row : table) {
@@ -87,21 +108,39 @@ QString tablePreviewHtml(const TextTable &table) {
     return html + QStringLiteral("</table>");
 }
 
+static QString delimitedRow(const QStringList &row, QChar separator) {
+    QStringList values;
+    for (QString cell : row) {
+        if (cell.contains(separator) || cell.contains(QLatin1Char('"'))
+            || cell.contains(QLatin1Char('\n')) || cell.contains(QLatin1Char('\r'))) {
+            cell.replace(QStringLiteral("\""), QStringLiteral("\"\""));
+            cell = QLatin1Char('"') + cell + QLatin1Char('"');
+        }
+        values.append(cell);
+    }
+    return values.join(separator);
+}
+
+// 只转换独立表格，避免编辑和替换时丢失表格前后的正文。
+TextTable standaloneTable(const QTextDocument *document) {
+    const auto *root = document->rootFrame();
+    for (auto it = root->begin(); !it.atEnd(); ++it) {
+        if (it.currentBlock().isValid() && !it.currentBlock().text().trimmed().isEmpty()) return {};
+    }
+    return documentTable(document);
+}
+
+QString tableEditText(const TextTable &table) {
+    // 沿用 TSV 的引号转义规则，编辑文本不带文件 BOM 或额外的末尾换行。
+    QStringList rows;
+    for (const auto &row : table) rows.append(delimitedRow(row, QLatin1Char('\t')));
+    return rows.join(QLatin1Char('\n'));
+}
+
 QByteArray delimitedTable(const TextTable &table, QChar separator) {
     // 带 UTF-8 BOM，便于 Excel 直接打开中文 CSV；保留空单元格和原始文本值。
     QByteArray result("\xEF\xBB\xBF", 3);
-    for (const auto &row : table) {
-        QStringList values;
-        for (QString cell : row) {
-            if (cell.contains(separator) || cell.contains(QLatin1Char('"'))
-                || cell.contains(QLatin1Char('\n')) || cell.contains(QLatin1Char('\r'))) {
-                cell.replace(QStringLiteral("\""), QStringLiteral("\"\""));
-                cell = QLatin1Char('"') + cell + QLatin1Char('"');
-            }
-            values.append(cell);
-        }
-        result += values.join(separator).toUtf8() + "\r\n";
-    }
+    for (const auto &row : table) result += delimitedRow(row, separator).toUtf8() + "\r\n";
     return result;
 }
 

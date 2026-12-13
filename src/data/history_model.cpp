@@ -1,4 +1,5 @@
 #include "history_model.h"
+#include "text_formats.h"
 
 #include <QCache>
 #include <QBuffer>
@@ -275,8 +276,11 @@ void HistoryModel::setVisibleRows(int first, int last) {
                 if (contentSize > 512 * 1024 || cancelled->loadRelaxed()) return result;
                 const auto text = ClipboardContent::decodeTextContent(HistoryStore(path).content(id));
                 if (cancelled->loadRelaxed()) return result;
-                result.markdown = ClipboardContent::isMarkdownContent(text);
-                const QString source = result.markdown ? text.text : text.html;
+                // 与查看窗口保持相同的表格识别顺序，优先保留原始 HTML。
+                const auto table = text.markdown ? TextTable{} : clipboardTable(text.text, text.html);
+                result.markdown = table.isEmpty() && ClipboardContent::isMarkdownContent(text);
+                QString source = result.markdown ? text.text : text.html;
+                if (source.isEmpty() && !table.isEmpty()) source = tablePreviewHtml(table);
                 if (source.size() <= 32 * 1024) result.cardText = source;
                 return result;
             }

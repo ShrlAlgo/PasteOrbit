@@ -34,6 +34,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
+#include <QTimer>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QtConcurrent>
@@ -45,8 +46,6 @@
 using namespace ClipboardContent;
 
 namespace {
-constexpr int OriginalForegroundProperty = QTextFormat::UserProperty + 1;
-
 void adaptPreviewContrast(QTextDocument *document, const QColor &background, const QColor &defaultText) {
     const auto luminance = [](const QColor &color) {
         const auto linear = [](double value) {
@@ -54,7 +53,7 @@ void adaptPreviewContrast(QTextDocument *document, const QColor &background, con
         };
         return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
     };
-    struct Span { int position; int length; QColor color; QBrush original; };
+    struct Span { int position; int length; QColor color; };
     QList<Span> changes;
     QHash<quint64, QColor> colors;
     // 仅调整预览文档的低对比文字，同色系适配明暗底色；原始 HTML 与剪贴板内容不变。
@@ -94,7 +93,7 @@ void adaptPreviewContrast(QTextDocument *document, const QColor &background, con
                 }
                 colors.insert(key, adjusted);
             }
-            if (colors[key] != ink) changes.append({fragment.position(), fragment.length(), colors[key], format.foreground()});
+            if (colors[key] != ink) changes.append({fragment.position(), fragment.length(), colors[key]});
         }
     }
     // 收集后再应用，避免修改格式时使文档片段迭代器失效；不创建文档副本。
@@ -105,36 +104,9 @@ void adaptPreviewContrast(QTextDocument *document, const QColor &background, con
         cursor.setPosition(span.position + span.length, QTextCursor::KeepAnchor);
         QTextCharFormat format;
         format.setForeground(span.color);
-        format.setProperty(OriginalForegroundProperty, span.original);
         cursor.mergeCharFormat(format);
     }
     cursor.endEditBlock();
-}
-
-QString editedHtml(const QTextDocument *document) {
-    // 对比度适配仅用于显示，输出时在临时文档中恢复原文字色，不污染粘贴样式。
-    std::unique_ptr<QTextDocument> output(document->clone());
-    struct Span { int position; int length; QTextCharFormat format; };
-    QList<Span> changes;
-    for (auto block = output->begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const auto fragment = it.fragment();
-            auto format = fragment.charFormat();
-            if (!format.hasProperty(OriginalForegroundProperty)) continue;
-            const auto original = qvariant_cast<QBrush>(format.property(OriginalForegroundProperty));
-            if (original.style() == Qt::NoBrush) format.clearProperty(QTextFormat::ForegroundBrush);
-            else format.setForeground(original);
-            format.clearProperty(OriginalForegroundProperty);
-            changes.append({fragment.position(), fragment.length(), format});
-        }
-    }
-    QTextCursor cursor(output.get());
-    for (const auto &span : changes) {
-        cursor.setPosition(span.position);
-        cursor.setPosition(span.position + span.length, QTextCursor::KeepAnchor);
-        cursor.setCharFormat(span.format);
-    }
-    return output->toHtml();
 }
 
 struct PreviewResult {
@@ -148,7 +120,6 @@ struct PreviewResult {
     QString formatLabel;
     QImage image;
     QHash<QString, QImage> htmlImages;
-    QHash<QString, QByteArray> htmlImageBytes;
     int kind = 0;
 };
 
@@ -413,45 +384,63 @@ void MainWindow::toggleHoverPreview(QString id) {
             }
         } else {
             auto *preview = new PreviewTextEdit(content);
-            if (result.sourceMarkdown || (result.kind != 0 && result.markdown))
-                preview->setCopyFormat(PreviewTextEdit::CopyFormat::Markdown);
-            else if (!result.html.isEmpty())
-                preview->setCopyFormat(PreviewTextEdit::CopyFormat::Html);
-            preview->setImages(result.htmlImages);
             preview->setReadOnly(true);
             preview->setUndoRedoEnabled(false);
-            preview->setAcceptDrops(false);
-            preview->setFocusPolicy(Qt::StrongFocus);
-            preview->viewport()->installEventFilter(this);
-            preview->setFrameShape(QFrame::NoFrame);
-            preview->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(preview, &QTextEdit::customContextMenuRequested, this, [this, preview](const QPoint &position) {
-                auto *menu = preview->createStandardContextMenu();
-                preparePanelMenu(menu);
-                connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
-                menu->popup(preview->viewport()->mapToGlobal(position));
-            });
+            const auto prepareTextView = [this](QTextEdit *view) {
+                view->setAcceptDrops(false);
+                view->setFocusPolicy(Qt::StrongFocus);
+                view->viewport()->installEventFilter(this);
+                view->setFrameShape(QFrame::NoFrame);
+                view->setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(view, &QTextEdit::customContextMenuRequested, this, [this, view](const QPoint &position) {
+                    auto *menu = view->createStandardContextMenu();
+                    preparePanelMenu(menu);
+                    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+                    menu->popup(view->viewport()->mapToGlobal(position));
+                });
+            };
+            prepareTextView(preview);
             preview->setLineWrapMode(QTextEdit::WidgetWidth);
             preview->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-            const bool richText = !result.html.isEmpty() || result.markdown;
             preview->setStyleSheet(QStringLiteral("QTextEdit{background:transparent;border:0;color:%1;}")
                 .arg(previewText.name()));
             preview->viewport()->setAutoFillBackground(false);
-            // Markdown 正文优先，避免编辑器附带的 HTML 覆盖源码和渲染方式。
-            if (result.markdown) preview->setMarkdown(result.text);
-            else if (!result.html.isEmpty()) preview->setHtml(result.html);
-            else if (!result.table.isEmpty()) preview->setHtml(tablePreviewHtml(result.table));
-            else preview->setPlainText(result.text);
-            if (richText || !result.table.isEmpty()) adaptPreviewContrast(preview->document(), previewBackground, previewText);
+            // 原记录和编辑草稿共用预览逻辑，编辑器始终只持有纯文本。
+            const auto table = std::make_shared<TextTable>(result.table);
+            const bool copyMarkdown = result.sourceMarkdown || (result.kind != 0 && result.markdown);
+            const auto render = [preview, previewBackground, previewText, table]
+                                (const QString &text, const QString &html, bool markdown, bool markdownSource) {
+                preview->setCopyFormat(markdownSource ? PreviewTextEdit::CopyFormat::Markdown
+                    : html.isEmpty() ? PreviewTextEdit::CopyFormat::PlainText : PreviewTextEdit::CopyFormat::Html);
+                if (markdown) preview->setMarkdown(text);
+                else if (!html.isEmpty()) preview->setHtml(html);
+                else if (!table->isEmpty()) preview->setHtml(tablePreviewHtml(*table));
+                else preview->setPlainText(text);
+                if (markdown || !html.isEmpty() || !table->isEmpty()) {
+                    stylePreviewTables(preview->document(), previewText);
+                    adaptPreviewContrast(preview->document(), previewBackground, previewText);
+                }
+            };
+            render(result.text, result.html, result.markdown, copyMarkdown);
+            // 直接读取已渲染的行列，保留 Markdown 原始源码及其对齐、强调等语法。
+            const auto renderedTable = (result.markdown || !result.html.isEmpty())
+                ? standaloneTable(preview->document()) : TextTable{};
+            const bool tableEditor = !renderedTable.isEmpty();
+            if (tableEditor) *table = renderedTable;
             layout->addWidget(preview);
+            QHBoxLayout *actions = nullptr;
             QPushButton *exportTable = nullptr;
-            if (!result.table.isEmpty()) {
+            if (result.kind == 0 || !table->isEmpty()) {
+                actions = new QHBoxLayout;
+                actions->addStretch();
+                static_cast<QVBoxLayout *>(layout)->addLayout(actions);
                 exportTable = new QPushButton(AppLocalization::get(QStringLiteral("ExportTable")), content);
                 exportTable->setToolTip(AppLocalization::get(QStringLiteral("ExportTableHint")));
-                layout->addWidget(exportTable);
-                connect(exportTable, &QPushButton::clicked, this, [this, table = result.table] {
+                exportTable->setVisible(!table->isEmpty());
+                actions->addWidget(exportTable);
+                connect(exportTable, &QPushButton::clicked, this, [this, table] {
                     // 模态对话框仍会处理刷新事件，预览销毁后不能再读取连接闭包中的数据。
-                    const TextTable exportData = table;
+                    const TextTable exportData = *table;
                     const QPointer<MainWindow> window(this);
                     activatePanel();
                     QFileDialog picker(this, AppLocalization::get(QStringLiteral("ExportTable")));
@@ -477,168 +466,160 @@ void MainWindow::toggleHoverPreview(QString id) {
                 });
             }
             if (result.kind == 0) {
-                // 推测格式只影响展示，编辑和保存沿用原始格式。
                 const bool markdown = result.sourceMarkdown;
-                const bool html = !markdown && !result.html.isEmpty();
-                const bool plainRtf = !markdown && !html && result.formatLabel == QStringLiteral("RTF");
-                auto *actions = new QHBoxLayout;
-                actions->addStretch();
-                auto *edit = new QPushButton(AppLocalization::get(plainRtf
-                    ? QStringLiteral("EditViewedPlainText") : QStringLiteral("EditViewedText")), content);
+                const bool richSource = !markdown && (!result.html.isEmpty() || result.formatLabel == QStringLiteral("RTF"));
+                const bool htmlTable = tableEditor && !result.markdown;
+                auto *editor = new PreviewTextEdit(content);
+                editor->setAcceptRichText(false);
+                prepareTextView(editor);
+                editor->setStyleSheet(preview->styleSheet());
+                editor->viewport()->setAutoFillBackground(false);
+                editor->setLineWrapMode(QTextEdit::NoWrap);
+                editor->hide();
+                static_cast<QVBoxLayout *>(layout)->insertWidget(1, editor, 1);
+                auto *edit = new QPushButton(AppLocalization::get(QStringLiteral("EditViewedText")), content);
+                auto *done = new QPushButton(AppLocalization::get(QStringLiteral("FinishEditing")), content);
+                done->setToolTip(AppLocalization::get(QStringLiteral("FinishEditingHint")));
+                done->hide();
                 edit->setObjectName(QStringLiteral("EditViewedText"));
                 auto *paste = new QPushButton(AppLocalization::get(QStringLiteral("PasteEditedText")), content);
                 paste->setObjectName(QStringLiteral("PasteEditedText"));
-                auto *replace = new QPushButton(AppLocalization::get(QStringLiteral("ReplaceOriginalRecord")), content);
-                replace->setObjectName(QStringLiteral("ReplaceOriginalRecord"));
-                replace->setToolTip(AppLocalization::get(QStringLiteral("ReplaceOriginalRecordHint")));
-                replace->hide();
-                paste->hide();
-                edit->setToolTip(AppLocalization::get(plainRtf ? QStringLiteral("RtfEditNotice") : QStringLiteral("EditViewedTextHint")));
-                paste->setToolTip(edit->toolTip());
+                auto *cancel = new QPushButton(AppLocalization::get(QStringLiteral("CancelEditing")), content);
+                cancel->setToolTip(AppLocalization::get(QStringLiteral("CancelEditingHint")));
+                cancel->hide();
+                edit->setToolTip(AppLocalization::get(htmlTable ? QStringLiteral("TableEditNotice")
+                    : richSource ? QStringLiteral("PlainEditNotice") : QStringLiteral("EditViewedTextHint")));
+                paste->setToolTip(AppLocalization::get(QStringLiteral("PasteEditedTextHint")));
                 auto *formatText = new QPushButton(AppLocalization::get(QStringLiteral("FormatStructuredText")), content);
                 formatText->setToolTip(AppLocalization::get(QStringLiteral("FormatStructuredTextHint")));
                 formatText->hide();
                 actions->addWidget(formatText);
-                connect(formatText, &QPushButton::clicked, this, [this, preview] {
-                    if (preview->isReadOnly()) return;
-                    const QString formatted = formattedStructuredText(preview->toPlainText());
+                connect(formatText, &QPushButton::clicked, this, [this, editor] {
+                    const QString formatted = formattedStructuredText(editor->toPlainText());
                     if (formatted.isEmpty()) {
                         showStatus(AppLocalization::get(QStringLiteral("StructuredFormatUnavailable")));
                         return;
                     }
-                    // 作为一次可撤销的编辑，只有用户选择替换时才写入历史。
-                    auto cursor = preview->textCursor();
+                    // 格式化作为一次可撤销的编辑，完成编辑后才写入历史。
+                    auto cursor = editor->textCursor();
                     cursor.beginEditBlock();
                     cursor.select(QTextCursor::Document);
                     cursor.insertText(formatted);
                     cursor.endEditBlock();
-                    preview->setTextCursor(cursor);
+                    editor->setTextCursor(cursor);
                 });
                 actions->addWidget(edit);
-                actions->addWidget(replace);
                 actions->addWidget(paste);
-                static_cast<QVBoxLayout *>(layout)->addLayout(actions);
-                const auto beginEdit = [this, generation, preview, edit, paste, replace, html, exportTable, formatText] {
-                    if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
-                    activatePanel(preview);
-                    preview->setAcceptRichText(false);
-                    preview->setUndoRedoEnabled(true);
-                    preview->document()->setModified(false);
-                    preview->setReadOnly(false);
-                    preview->setFocusPolicy(Qt::StrongFocus);
-                    if (!html) {
-                        preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-                        preview->setLineWrapMode(QTextEdit::NoWrap);
-                    }
-                    edit->hide();
-                    if (exportTable) exportTable->hide();
-                    formatText->show();
+                actions->addWidget(cancel);
+                actions->addWidget(done);
+                const auto savedText = std::make_shared<QString>();
+                const auto showPreview = [editor, preview, edit, done, paste, cancel, exportTable, formatText, table] {
+                    editor->hide();
+                    formatText->hide();
+                    cancel->hide();
+                    done->hide();
+                    preview->show();
+                    edit->show();
+                    exportTable->setVisible(!table->isEmpty());
                     paste->show();
-                    replace->show();
-                    replace->setEnabled(false);
                     preview->setFocus(Qt::MouseFocusReason);
                 };
+                connect(paste, &QPushButton::clicked, this, [this, id, generation] {
+                    if (generation == hoverPreviewGeneration_->loadRelaxed()) pasteRecord(id);
+                });
                 connect(edit, &QPushButton::clicked, this,
-                        [this, id, generation, renderedMarkdown = result.markdown || (!result.table.isEmpty() && result.html.isEmpty()), html,
-                         sourceHtml = result.html, preview, edit, beginEdit] {
+                        [this, generation, editor, preview, edit, done, paste, cancel, exportTable, formatText,
+                         htmlTable, tableEditor, table, savedText, source = result.text]() mutable {
                     if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
-                    if (!renderedMarkdown) { beginEdit(); return; }
-                    if (html) {
-                        preview->setHtml(sourceHtml);
-                        beginEdit();
+                    // 首次进入时记录编辑器规范化后的文本，避免仅因换行差异覆盖原始富文本。
+                    if (!source.isNull()) {
+                        editor->setPlainText(htmlTable ? tableEditText(*table) : source);
+                        *savedText = editor->toPlainText();
+                        source.clear();
+                    }
+                    preview->hide();
+                    edit->hide();
+                    exportTable->hide();
+                    paste->hide();
+                    editor->show();
+                    formatText->setVisible(!tableEditor);
+                    cancel->show();
+                    done->show();
+                    activatePanel(editor);
+                    editor->setFocus(Qt::MouseFocusReason);
+                });
+                connect(editor, &QTextEdit::textChanged, done, [editor, done, statisticsBadge] {
+                    done->setEnabled(!editor->document()->isEmpty());
+                    statisticsBadge->setText(AppLocalization::format(QStringLiteral("CharacterCount"),
+                        {QString::number(qMax(0, editor->document()->characterCount() - 1))}));
+                });
+                connect(cancel, &QPushButton::clicked, this, [this, generation, editor, savedText, showPreview] {
+                    if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
+                    if (editor->document()->isModified()) editor->setPlainText(*savedText);
+                    showPreview();
+                });
+                // 完成编辑只负责保存；写入成功前保留原预览，失败时继续编辑。
+                connect(done, &QPushButton::clicked, this,
+                        [this, id, generation, editor, done, cancel, formatText, preview, formatBadge,
+                         savedText, showPreview, render, table, markdown, htmlTable] {
+                    if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
+                    const QString text = editor->toPlainText();
+                    if (text == *savedText) {
+                        editor->document()->setModified(false);
+                        showPreview();
                         return;
                     }
-                    // Markdown 编辑源文本，按需重读，不让查看窗口额外常驻一份源码。
-                    edit->setEnabled(false);
-                    auto *watcher = new QFutureWatcher<QString>(this);
-                    connect(watcher, &QFutureWatcher<QString>::finished, this,
-                            [this, watcher, generation, guard = QPointer<QTextEdit>(preview), edit, beginEdit] {
-                        const QString source = watcher->result();
-                        watcher->deleteLater();
-                        if (!guard || generation != hoverPreviewGeneration_->loadRelaxed()) return;
-                        if (source.isEmpty()) {
-                            edit->setEnabled(true);
-                            showStatus(AppLocalization::get(QStringLiteral("ContentRestoreFailed")));
-                            return;
-                        }
-                        guard->setPlainText(source);
-                        beginEdit();
-                    });
-                    const QString path = databasePath_;
-                    const auto generationState = hoverPreviewGeneration_;
-                    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, id, generationState, generation] {
-                        // 关闭预览后跳过排队的重读，读取期间取消则不再解析源码。
-                        if (generationState->loadRelaxed() != generation) return QString{};
-                        const auto content = HistoryStore(path).content(id);
-                        if (generationState->loadRelaxed() != generation) return QString{};
-                        return decodeTextContent(content).text;
-                    }));
-                });
-                connect(preview, &QTextEdit::textChanged, paste, [preview, paste, statisticsBadge] {
-                    paste->setEnabled(!preview->document()->isEmpty());
-                    statisticsBadge->setText(AppLocalization::format(QStringLiteral("CharacterCount"),
-                        {QString::number(qMax(0, preview->document()->characterCount() - 1))}));
-                });
-                const auto updateReplace = [preview, replace] {
-                    replace->setEnabled(!preview->document()->isEmpty() && preview->document()->isModified()
-                        && !replace->property("saving").toBool());
-                };
-                connect(preview, &QTextEdit::textChanged, replace, updateReplace);
-                connect(preview->document(), &QTextDocument::modificationChanged, replace, updateReplace);
-                const auto editedContent = [preview, markdown, html, images = result.htmlImageBytes] {
-                    QJsonObject payload{{QStringLiteral("Text"), preview->toPlainText()}, {QStringLiteral("Markdown"), markdown}};
-                    if (html) {
-                        payload.insert(QStringLiteral("Html"), editedHtml(preview->document()));
-                        if (!images.isEmpty()) {
-                            QJsonObject encoded;
-                            for (auto it = images.begin(); it != images.end(); ++it)
-                                encoded.insert(it.key(), QString::fromLatin1(it.value().toBase64()));
-                            payload.insert(QStringLiteral("HtmlImages"), encoded);
-                        }
+                    const bool singleColumn = htmlTable && table->first().size() == 1;
+                    const auto rows = markdown ? TextTable{} : parseTableText(text, singleColumn);
+                    if (htmlTable && rows.isEmpty()) {
+                        showStatus(AppLocalization::get(QStringLiteral("InvalidTableEdit")));
+                        editor->setFocus(Qt::OtherFocusReason);
+                        return;
                     }
-                    return QByteArray(TextPayloadPrefix) + QJsonDocument(payload).toJson(QJsonDocument::Compact);
-                };
-                connect(paste, &QPushButton::clicked, this, [this, id, generation, editedContent] {
-                    if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
-                    pasteRecord(id, false, false, editedContent());
-                });
-                connect(replace, &QPushButton::clicked, this, [this, id, generation, preview, replace, paste,
-                                                             editedContent, formatBadge, markdown, html] {
-                    if (generation != hoverPreviewGeneration_->loadRelaxed()) return;
-                    const QString text = preview->toPlainText();
-                    const QByteArray content = editedContent();
-                    replace->setProperty("saving", true);
-                    replace->setEnabled(false);
-                    paste->setEnabled(false);
-                    preview->setReadOnly(true);
+                    const QJsonObject payload{{QStringLiteral("Text"), text}, {QStringLiteral("Markdown"), markdown}};
+                    const QByteArray content = QByteArray(TextPayloadPrefix) + QJsonDocument(payload).toJson(QJsonDocument::Compact);
+                    editor->setReadOnly(true);
+                    done->setEnabled(false);
+                    cancel->setEnabled(false);
+                    formatText->setEnabled(false);
                     const QString path = databasePath_;
                     auto *watcher = new QFutureWatcher<QString>(this);
                     connect(watcher, &QFutureWatcher<QString>::finished, this,
-                            [this, watcher, id, generation, text, content, guard = QPointer<QTextEdit>(preview),
-                             replace, paste, formatBadge, markdown, html] {
+                            [this, watcher, id, generation, text, size = content.size(), guard = QPointer<QTextEdit>(editor),
+                             done, cancel, formatText, preview, formatBadge, savedText, showPreview, render, table, rows, markdown] {
                         const QString error = watcher->result();
                         watcher->deleteLater();
-                        // 存储成功后才更新卡片；切换或关闭查看窗口不影响已确认的保存。
+                        // 切换记录后仍更新已保存的卡片，只刷新发起保存的预览。
                         if (error.isEmpty()) {
-                            model_->setText(id, text, content.size(), markdown ? QStringLiteral("Markdown")
-                                : html ? QStringLiteral("HTML") : QStringLiteral("PlainTextFormat"));
+                            model_->setText(id, text, size, markdown ? QStringLiteral("Markdown") : QStringLiteral("PlainTextFormat"));
                             if (loadingPage_ || !searchBox_->text().isEmpty()) historyDirty_ = true;
                         }
-                        if (guard && generation == hoverPreviewGeneration_->loadRelaxed()) {
+                        const bool current = guard && generation == hoverPreviewGeneration_->loadRelaxed();
+                        if (current) {
                             guard->setReadOnly(false);
-                            replace->setProperty("saving", false);
-                            if (error.isEmpty()) {
-                                guard->document()->setModified(false);
-                                formatBadge->setText(markdown ? QStringLiteral("Markdown") : html ? QStringLiteral("HTML")
-                                    : AppLocalization::get(QStringLiteral("FilterTextButtonTooltip")));
-                            } else replace->setEnabled(true);
-                            paste->setEnabled(!guard->document()->isEmpty());
+                            done->setEnabled(true);
+                            cancel->setEnabled(true);
+                            formatText->setEnabled(true);
                         }
-                        // 保存成功且仍在当前查看窗口时才粘贴，防止异步保存后误操作已切换的目标。
-                        if (!error.isEmpty()) showStatus(AppLocalization::get(error));
-                        else if (guard && generation == hoverPreviewGeneration_->loadRelaxed() && isVisible())
-                            pasteRecord(id, false, false, content);
-                        else showStatus(AppLocalization::get(QStringLiteral("OriginalRecordReplaced")));
+                        if (!error.isEmpty()) {
+                            showStatus(AppLocalization::get(error));
+                            if (current) guard->setFocus(Qt::OtherFocusReason);
+                            return;
+                        }
+                        if (!current) return;
+                        *savedText = text;
+                        guard->document()->setModified(false);
+                        TextContent saved;
+                        saved.text = text;
+                        saved.markdown = markdown;
+                        *table = rows;
+                        const bool asMarkdown = rows.isEmpty() && isMarkdownContent(saved);
+                        render(text, {}, asMarkdown, markdown);
+                        if (asMarkdown) *table = standaloneTable(preview->document());
+                        formatBadge->setText(asMarkdown ? QStringLiteral("Markdown")
+                            : AppLocalization::get(QStringLiteral("FilterTextButtonTooltip")));
+                        formatBadge->show();
+                        showPreview();
                     });
                     watcher->setFuture(QtConcurrent::run(&writePool_, [path, id, content, text] {
                         return HistoryStore(path).replaceText(id, content, text);
@@ -683,7 +664,6 @@ void MainWindow::toggleHoverPreview(QString id) {
             result.text = text.text;
             result.html = text.html;
             result.htmlImages = previewHtmlImages(text.html, text.htmlImages);
-            result.htmlImageBytes = text.htmlImages;
             result.sourceMarkdown = text.markdown;
             if (!text.markdown) result.table = clipboardTable(text.text, text.html);
             result.markdown = result.table.isEmpty() && (text.markdown || result.htmlImages.isEmpty()) && isMarkdownContent(text);

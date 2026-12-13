@@ -31,6 +31,7 @@ struct AppSettings {
     bool monitorText = true;
     bool normalizeUnicodeText = false;
     bool restoreClipboardAfterPaste = false;
+    bool moveToTopAfterPaste = true;
     bool monitorImages = true;
     bool monitorFiles = true;
     QString excludedApplications = QStringLiteral("1Password; Bitwarden; KeePass; KeePassXC; mstsc; msrdc; Windows365");

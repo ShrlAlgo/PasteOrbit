@@ -105,8 +105,7 @@ private:
     void captureClipboard();
     void saveCapture(ClipboardCapture capture, QImage fallbackImage, quint32 sequence);
     void cleanupPasteFiles();
-    void pasteRecord(const QString &id, bool plainText = false, bool asFile = false,
-                     std::optional<QByteArray> editedContent = std::nullopt, bool queued = false);
+    void pasteRecord(const QString &id, bool plainText = false, bool asFile = false, bool queued = false);
     void editRecordNote(const QString &id, bool clear = false);
     void openRowMenu(const QString &id);
     void openRecord(const QString &id);

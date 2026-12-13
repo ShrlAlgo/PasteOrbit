@@ -2,6 +2,7 @@
 #include "history_delegate.h"
 
 #include "localization.h"
+#include "text_formats.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -275,6 +276,7 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
                 cursor = QTextCursor(document);
                 while (!(cursor = document->find(QString(QChar::ObjectReplacementCharacter), cursor)).isNull())
                     cursor.removeSelectedText();
+                stylePreviewTables(document, textColor);
                 document->setTextWidth(left.width());
                 textDocuments_.insert(key, document);
             }

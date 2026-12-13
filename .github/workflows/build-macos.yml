@@ -48,13 +48,22 @@ jobs:
           app="$PWD/build/macos/bin/Release/PasteOrbit.app"
           macdeployqt "$app" -always-overwrite -codesign=-
           codesign --verify --deep --strict "$app"
-          # DMG 中提供应用和 Applications 入口，用户拖放即可安装。
-          staging="$PWD/build/macos/dmg"
-          mkdir -p "$staging" dist
-          ditto "$app" "$staging/PasteOrbit.app"
-          ln -sfn /Applications "$staging/Applications"
-          hdiutil create -volname PasteOrbit -srcfolder "$staging" -ov -format UDZO "dist/PasteOrbit-macos-${{ matrix.arch }}.dmg"
-          hdiutil verify "dist/PasteOrbit-macos-${{ matrix.arch }}.dmg"
+          # 写入 Finder 图标布局和安装说明，不需要在构建机上启动 Finder。
+          mkdir -p dist
+          python3 -m venv build/macos/dmg-tools
+          build/macos/dmg-tools/bin/python -m pip install "dmgbuild==1.6.5"
+          swift Scripts/DmgLayout.swift
+          image="dist/PasteOrbit-macos-${{ matrix.arch }}.dmg"
+          build/macos/dmg-tools/bin/dmgbuild -s build/macos/dmg.json PasteOrbit "$image"
+          hdiutil verify "$image"
+          # 只读挂载成品，检查布局、拖拽目标和打包后的应用签名。
+          mount="$RUNNER_TEMP/pasteorbit-dmg"
+          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          test -s "$mount/.DS_Store"
+          test -s "$mount/.background.tiff"
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$mount/PasteOrbit.app"
       - uses: actions/upload-artifact@v7
         with:
           name: PasteOrbit-macos-${{ matrix.arch }}
