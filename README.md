@@ -17,8 +17,9 @@ PasteOrbit is a Qt Widgets desktop clipboard history manager with a Windows rele
 - Opens detected web links in a browser and paths in the file manager.
 - Supports pasting as original content, plain text, or files.
 - Supports previews for text, images, and file records.
-- Supports editing text in previews, pasting edited content, and replacing the original record.
-- Supports exporting detected tables as CSV or TSV.
+- Edit text in the preview, then choose **Done** to save or **Cancel** to discard changes.
+- Preview tables in history cards and the preview window, and export detected tables as CSV or TSV.
+- To keep history in its original order, turn off **Settings → General → Move items to the top after pasting**. This option is on by default.
 - Supports pinning, deleting, and clearing unpinned records from the current list.
 - Supports number-key quick paste for records in the current list.
 - Supports saving text and image records as files.
@@ -33,6 +34,14 @@ Default shortcuts for a selected history item: `Enter` pastes, `Shift+Enter` pas
 
 On Windows, the default panel shortcut is `Ctrl+Shift+V`. Use `Alt+C` to copy selected content into a queue and `Alt+V` to paste in first-in, first-out order; the queue ends after the final paste is sent successfully. Ordinary copies do not join the queue.
 Custom shortcut settings are preserved; resolve occupied shortcuts on the shortcut settings page after upgrading.
+
+## Editing history
+
+Select a record, press **Space** to preview it, then choose **Edit**. **Done** saves changes to the original record and returns to the preview without pasting. Choose **Paste** when ready. Closing the preview or switching records discards unsaved changes.
+
+- **Markdown** opens as source and renders again after saving.
+- **Standalone HTML tables** use tabs between cells and new lines between rows. Keep the column count consistent so the preview can render the table again.
+- **HTML and RTF** edits are saved as plain text. Formatting and embedded images are lost. Choose **Cancel** to keep the original record.
 
 ## System Requirements
 
@@ -57,7 +66,18 @@ Platform implementations reside in `src/platform/windows` and `src/platform/maco
 
 ## Building and using on macOS
 
-The macOS port awaits verification on a Mac and targets macOS 13 or later.
+PasteOrbit targets macOS 13 or later. Compatibility on physical Macs still needs verification.
+
+### Installation and first launch
+
+1. Download the DMG from [Releases](https://github.com/ShrlAlgo/PasteOrbit/releases). Choose **arm64** for Apple Silicon or **x86_64** for Intel.
+2. Open the DMG and drag PasteOrbit on the left to Applications on the right. Once copying finishes, eject the disk image and open PasteOrbit from Applications.
+3. The app is ad-hoc signed and has not been notarized by Apple. If macOS cannot verify the developer, first confirm that you trust the source and the download is intact. Then follow [Apple's instructions](https://support.apple.com/en-us/102445) to select **System Settings → Privacy & Security → Open Anyway**.
+
+Automatic pasting requires separate permission under **System Settings → Privacy & Security → Accessibility**. Without it, you can still paste manually with **⌘V**.
+
+### Build from source
+
 Install Xcode Command Line Tools, CMake, Ninja, and Qt 6.11.1 with Qt Svg on a Mac, then run:
 
 ```sh
@@ -71,7 +91,6 @@ Set `CMAKE_PREFIX_PATH` to the actual Qt installation directory.
 The build targets the current Apple Silicon or Intel architecture; Windows Qt and MSVC cannot build the Mac application.
 The self-check covers key encryption, tamper rejection, encrypted history, and backup restore in a temporary directory inside the build output.
 
-Automatic pasting requires permission in System Settings → Privacy & Security → Accessibility; manual pasting remains available without permission.
 The default panel shortcut is Control+Shift+P; sequential copy and paste use Control+Shift+C and Control+Shift+V.
 Control+Return opens the selected record's menu; Return pastes, Shift+Return pastes plain text, Space previews, Command+D toggles favorites, Command+Shift+S pastes as a file, and Command+O opens a detected target.
 Shortcut settings display native Mac symbols: ⌃ Control, ⌥ Option, ⇧ Shift, and ⌘ Command.
@@ -84,8 +103,6 @@ Automatic replacement requires a writable installation outside the mounted DMG; 
 
 Run `macdeployqt build/macos/bin/Release/PasteOrbit.app -always-overwrite -codesign=-` before distribution to bundle Qt libraries.
 The macOS workflow builds separate Apple Silicon and Intel DMGs on manual runs and version tags and attaches them to the matching Release.
-Open the DMG and drag PasteOrbit into Applications to install.
-Packages use ad-hoc signing; Developer ID signing and notarization are not configured.
 
 ## GitHub Actions
 
