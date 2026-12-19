@@ -59,7 +59,19 @@ jobs:
           # 只读挂载成品，检查布局、拖拽目标和打包后的应用签名。
           mount="$RUNNER_TEMP/pasteorbit-dmg"
           hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
+          # 签名校验后卷可能短暂被占用，退出时等待释放，避免强制卸载。
+          detach_dmg() {
+            for attempt in {1..5}; do
+              if hdiutil detach "$mount"; then return 0; fi
+              if (( attempt < 5 )); then
+                echo "DMG detach attempt $attempt failed, retrying in 2 seconds"
+                sleep 2
+              fi
+            done
+            echo "::error::Failed to detach $mount after 5 attempts"
+            exit 1
+          }
+          trap detach_dmg EXIT
           test -s "$mount/.DS_Store"
           test -s "$mount/.background.tiff"
           test "$(readlink "$mount/Applications")" = /Applications
