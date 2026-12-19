@@ -380,6 +380,8 @@
   <data name="SettingsPlainTextShortcutCardDescription" xml:space="preserve"><value>Pastes rich text without HTML or RTF formatting; plain text stays unchanged</value></data>
   <data name="ShortcutConflictMessage" xml:space="preserve"><value>Shortcut {0} is already assigned or conflicts with navigation, system, or common editing shortcuts. Choose another combination.</value></data>
   <data name="ShortcutConflictTitle" xml:space="preserve"><value>Shortcut unavailable</value></data>
+  <data name="ShortcutCaptureHint" xml:space="preserve"><value>Click a shortcut and press the new keys. Press Esc to cancel or click the trash icon to clear the binding.</value></data>
+  <data name="ClearShortcut" xml:space="preserve"><value>Clear shortcut (Delete while recording)</value></data>
   <data name="ShortcutNotSet" xml:space="preserve"><value>Not set</value></data>
   <data name="SettingsNormalizeUnicodeHeader" xml:space="preserve"><value>Normalize text (NFC)</value></data>
   <data name="SettingsNormalizeUnicodeDescription" xml:space="preserve"><value>Fix decomposed characters in plain text and HTML.</value></data>

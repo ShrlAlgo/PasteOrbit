@@ -21,6 +21,7 @@ public:
 signals:
     void hideRequested();
     void settingsChanged(const AppSettings &settings);
+    void shortcutCaptureChanged(bool active);
     void checkUpdatesRequested();
     void storageOperationStarted();
     void storageOperationFinished(bool restored);
@@ -28,6 +29,7 @@ signals:
 protected:
     void done(int result) override;
     void paintEvent(QPaintEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void applyTheme();

@@ -380,6 +380,8 @@
   <data name="SettingsPlainTextShortcutCardDescription" xml:space="preserve"><value>富文本仅粘贴正文，不附带 HTML、RTF 等格式；普通文本内容不变</value></data>
   <data name="ShortcutConflictMessage" xml:space="preserve"><value>快捷键 {0} 已被其他操作使用，或与固定导航、系统及常用编辑快捷键冲突，请使用其他组合。</value></data>
   <data name="ShortcutConflictTitle" xml:space="preserve"><value>快捷键不可用</value></data>
+  <data name="ShortcutCaptureHint" xml:space="preserve"><value>点击快捷键后按下新组合，按 Esc 取消。点击右侧垃圾桶图标清除绑定。</value></data>
+  <data name="ClearShortcut" xml:space="preserve"><value>清除快捷键（录入时按 Delete）</value></data>
   <data name="ShortcutNotSet" xml:space="preserve"><value>未设置</value></data>
   <data name="SettingsNormalizeUnicodeHeader" xml:space="preserve"><value>Unicode 规范化（NFC）</value></data>
   <data name="SettingsNormalizeUnicodeDescription" xml:space="preserve"><value>修复纯文本和网页文字中的拆字问题</value></data>

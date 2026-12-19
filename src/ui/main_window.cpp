@@ -622,7 +622,7 @@ LRESULT CALLBACK MainWindow::panelKeyboardProc(int code, WPARAM message, LPARAM 
         for (const auto *shortcut : {&panel->settings_.pasteShortcut, &panel->settings_.plainTextPasteShortcut,
                                     &panel->settings_.previewShortcut, &panel->settings_.pinShortcut,
                                     &panel->settings_.pasteAsFileShortcut, &panel->settings_.moreShortcut, &panel->settings_.openShortcut})
-            handled = handled || normalized == AppSettings::normalizedShortcut(*shortcut);
+            handled = handled || (!shortcut->isEmpty() && normalized == AppSettings::normalizedShortcut(*shortcut));
     }
     if (!handled) return CallNextHookEx(nullptr, code, message, data);
     const bool repeat = panel->swallowedPanelKeys_.test(vk);
@@ -884,9 +884,7 @@ MainWindow::~MainWindow() {
     }
     if (winVHookTarget == this) winVHookTarget = nullptr;
 #endif
-    GlobalHotkey::remove(winId(), HotkeyId);
-    GlobalHotkey::remove(winId(), HotkeyId + 1);
-    GlobalHotkey::remove(winId(), HotkeyId + 2);
+    unregisterHotkeys();
 #ifdef Q_OS_WIN
     RemoveClipboardFormatListener(reinterpret_cast<HWND>(winId()));
 #endif
@@ -1335,7 +1333,9 @@ void MainWindow::applyTheme() {
 #endif
     settingsButton_->setIcon(headerGlyphIcon(QChar(0xE713), text, settingsButton_));
     pinButton_->setIcon(headerGlyphIcon(isPinned_ ? QChar(0xE77A) : QChar(0xE718), text, pinButton_));
-    clearButton_->setIcon(headerGlyphIcon(QChar(0xE75C), text, clearButton_));
+    const auto clearColor = clearActionColor(dark);
+    clearButton_->setIcon(headerGlyphIcon(QChar(0xE75C), clearColor, clearButton_));
+    clearButton_->setStyleSheet(clearActionStyle(dark));
     sourceButton_->setIcon(headerGlyphIcon(QChar(0xE71C), text, sourceButton_));
     updateGroupButtons();
     dateLabel_->setStyleSheet(QStringLiteral("color:%1;background:transparent;").arg(muted.name()));
@@ -1454,6 +1454,12 @@ void MainWindow::applySettings(const AppSettings &settings) {
     }
 }
 
+void MainWindow::unregisterHotkeys() {
+    GlobalHotkey::remove(winId(), HotkeyId);
+    GlobalHotkey::remove(winId(), HotkeyId + 1);
+    GlobalHotkey::remove(winId(), HotkeyId + 2);
+}
+
 void MainWindow::registerHotkey() {
     const auto bind = [this](int id, const QString &key, std::function<void()> action) {
         if (key.isEmpty()) { GlobalHotkey::remove(winId(), id); return; }
@@ -1462,10 +1468,7 @@ void MainWindow::registerHotkey() {
     };
     bind(HotkeyId + 1, settings_.sequenceCopyShortcut, [this] { sequenceCopy(); });
     bind(HotkeyId + 2, settings_.sequencePasteShortcut, [this] { sequencePaste(); });
-    if (!GlobalHotkey::replace(winId(), HotkeyId, settings_.globalHotKey, [this] { showPanel(); })) {
-        showStatus(AppLocalization::format(QStringLiteral("GlobalHotKeyRegistrationFailed"),
-                                           {AppSettings::shortcutDisplayText(settings_.globalHotKey)}));
-    }
+    bind(HotkeyId, settings_.globalHotKey, [this] { showPanel(); });
 }
 
 // 每次快捷键只发起一次复制；等待修饰键释放及新剪贴板内容，不拿旧内容充数。
@@ -1591,6 +1594,11 @@ void MainWindow::showSettings(SettingsDialog *page) {
     if (!isVisible()) positionPanel(true);
     historyFocus_ = historyPage_->isAncestorOf(QApplication::focusWidget()) ? QApplication::focusWidget() : nullptr;
     settingsPage_ = page;
+    // 录入期间暂时释放全局组合键，避免旧绑定抢先触发面板或顺序粘贴。
+    connect(page, &SettingsDialog::shortcutCaptureChanged, this, [this](bool active) {
+        if (active) unregisterHotkeys();
+        else registerHotkey();
+    });
     // 抽屉独立于历史布局，移动时既不改变宿主尺寸，也不反复排版下面的历史卡片。
     drawerHost_ = new QWidget(this);
     drawerHost_->setGeometry(rect().adjusted(1, 1, -1, -1));
@@ -2250,7 +2258,8 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
                     label = AppLocalization::get(hovered.data(HistoryModel::PinnedRole).toBool()
                         ? QStringLiteral("UnpinItem") : QStringLiteral("PinItem"));
                 else if (action == HistoryDelegate::More)
-                    label = AppLocalization::format(QStringLiteral("RecordMoreShortcutTooltip"), {AppSettings::shortcutDisplayText(settings_.moreShortcut)});
+                    label = settings_.moreShortcut.isEmpty() ? AppLocalization::get(QStringLiteral("RecordMoreButtonTooltip"))
+                        : AppLocalization::format(QStringLiteral("RecordMoreShortcutTooltip"), {AppSettings::shortcutDisplayText(settings_.moreShortcut)});
                 if (label.isEmpty()) label = hovered.data(HistoryModel::NoteRole).toString();
                 if (!label.isEmpty()) { QToolTip::showText(help->globalPos(), QStringLiteral("<qt>%1</qt>").arg(label.toHtmlEscaped()), historyList_->viewport()); return true; }
             }
@@ -2369,30 +2378,33 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
             QString pressed = QKeySequence(key->modifiers() | key->key()).toString(QKeySequence::PortableText);
             pressed.replace(QStringLiteral("Return"), QStringLiteral("Enter"), Qt::CaseInsensitive);
             const auto normalized = AppSettings::normalizedShortcut(pressed);
-            if (key->key() == Qt::Key_Menu || normalized == AppSettings::normalizedShortcut(settings_.moreShortcut)) {
+            const auto matches = [&normalized](const QString &shortcut) {
+                return !shortcut.isEmpty() && normalized == AppSettings::normalizedShortcut(shortcut);
+            };
+            if (key->key() == Qt::Key_Menu || matches(settings_.moreShortcut)) {
                 openRowMenu(id);
                 return true;
             }
-            if (normalized == AppSettings::normalizedShortcut(settings_.plainTextPasteShortcut)) {
+            if (matches(settings_.plainTextPasteShortcut)) {
                 pasteRecord(id, true); return true;
             }
-            if (normalized == AppSettings::normalizedShortcut(settings_.pasteShortcut)) {
+            if (matches(settings_.pasteShortcut)) {
                 pasteRecord(id); return true;
             }
-            if (!settings_.openShortcut.isEmpty() && normalized == AppSettings::normalizedShortcut(settings_.openShortcut)) {
+            if (matches(settings_.openShortcut)) {
                 if (!key->isAutoRepeat()) openRecord(id);
                 return true;
             }
-            if (normalized == AppSettings::normalizedShortcut(settings_.previewShortcut)) {
+            if (matches(settings_.previewShortcut)) {
                 // 再次按预览快捷键关闭当前预览，忽略长按产生的重复事件。
                 if (key->isAutoRepeat()) return true;
                 toggleHoverPreview(id);
                 return true;
             }
-            if (normalized == AppSettings::normalizedShortcut(settings_.pinShortcut)) {
+            if (matches(settings_.pinShortcut)) {
                 setPinned(id); return true;
             }
-            if (normalized == AppSettings::normalizedShortcut(settings_.pasteAsFileShortcut)) {
+            if (matches(settings_.pasteAsFileShortcut)) {
                 pasteRecord(id, false, true); return true;
             }
         }

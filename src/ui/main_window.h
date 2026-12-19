@@ -83,6 +83,7 @@ private:
     void buildTray();
     void applyTheme();
     void registerHotkey();
+    void unregisterHotkeys();
     void sequenceCopy();
     void sequencePaste();
     void updateWinVHook();

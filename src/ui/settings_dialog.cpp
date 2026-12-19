@@ -2,6 +2,7 @@
 
 #include "backup_service.h"
 #include "localization.h"
+#include "portable_icons.h"
 
 #include <oclero/qlementine/widgets/Switch.hpp>
 #include <oclero/qlementine/style/QlementineStyle.hpp>
@@ -116,6 +117,17 @@ QIcon processRemoveIcon(const QWidget *widget, const QColor &color) {
     QPainter painter(&pixmap);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
     painter.fillRect(pixmap.rect(), color);
+    return QIcon(pixmap);
+}
+
+QIcon clearShortcutIcon(const QWidget *widget, const QColor &color) {
+    const qreal scale = widget->devicePixelRatioF();
+    QPixmap pixmap(qRound(16 * scale), qRound(16 * scale));
+    pixmap.setDevicePixelRatio(scale);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    drawPortableIcon(&painter, QRectF(0, 0, 16, 16), QChar(0xE75C), color);
+    painter.end();
     return QIcon(pixmap);
 }
 
@@ -285,6 +297,7 @@ class ShortcutButton final : public QPushButton {
 public:
     explicit ShortcutButton(bool needsModifier, QWidget *parent = nullptr)
         : QPushButton(parent), needsModifier_(needsModifier) {
+        setAutoDefault(false);
         // 录入时也注册 Shift+F10，避免改掉默认快捷键后无法再录回去。
         contextShortcut_ = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F10), this);
         contextShortcut_->setContext(Qt::WidgetShortcut);
@@ -295,34 +308,51 @@ public:
         });
     }
 
+    void setBinding(const QString &value) {
+        cancelCapture();
+        setProperty("LocalizationKey", value.isEmpty() ? QStringLiteral("ShortcutNotSet") : QString{});
+        setText(value.isEmpty() ? AppLocalization::get(QStringLiteral("ShortcutNotSet"))
+                                : AppSettings::shortcutDisplayText(value));
+        emit bindingAvailable(!value.isEmpty());
+    }
+
+    void clearBinding() {
+        emit valueCaptured({});
+    }
+
     void beginCapture() {
+        if (capturing_) return;
         previous_ = text();
         capturing_ = true;
         contextShortcut_->setEnabled(true);
         setText(AppLocalization::get(QStringLiteral("ShortcutPlaceholder")));
         setFocus(Qt::ShortcutFocusReason);
+        emit captureChanged(true);
     }
 
 signals:
     void valueCaptured(const QString &value);
+    void bindingAvailable(bool available);
+    void captureChanged(bool active);
 
 protected:
-#ifdef Q_OS_MACOS
     bool event(QEvent *event) override {
-        // 录入时优先接收按键，避免 Command 组合先触发菜单或已有快捷键。
+        // 录入时优先接收按键，避免组合键先触发菜单或其他操作。
         if (capturing_ && event->type() == QEvent::ShortcutOverride) {
             event->accept();
             return true;
         }
         return QPushButton::event(event);
     }
-#endif
     void keyPressEvent(QKeyEvent *event) override {
         if (!capturing_) { QPushButton::keyPressEvent(event); return; }
+        if (event->key() == Qt::Key_Delete && event->modifiers() == Qt::NoModifier) {
+            clearBinding();
+            event->accept();
+            return;
+        }
         if (event->key() == Qt::Key_Escape) {
-            capturing_ = false;
-            contextShortcut_->setEnabled(false);
-            setText(previous_);
+            cancelCapture();
             event->accept();
             return;
         }
@@ -331,15 +361,25 @@ protected:
         if (needsModifier_ && event->modifiers() == Qt::NoModifier) return;
         const QString value = shortcutText(event);
         if (value.isEmpty()) return;
-        capturing_ = false;
-        contextShortcut_->setEnabled(false);
-        setText(AppSettings::shortcutDisplayText(value));
+        cancelCapture();
         emit valueCaptured(value);
         event->accept();
     }
 
 private:
-    friend class ::SettingsDialog;
+    void cancelCapture() {
+        if (!capturing_) return;
+        capturing_ = false;
+        contextShortcut_->setEnabled(false);
+        setText(previous_);
+        emit captureChanged(false);
+    }
+
+    void focusOutEvent(QFocusEvent *event) override {
+        cancelCapture();
+        QPushButton::focusOutEvent(event);
+    }
+
     bool needsModifier_ = false;
     QShortcut *contextShortcut_ = nullptr;
     bool capturing_ = false;
@@ -487,6 +527,10 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     addTab(general, QStringLiteral("SettingsGeneralNavigationContent"));
 
     auto *hotkeys = createPage();
+    auto *hint = new QLabel(AppLocalization::get(QStringLiteral("ShortcutCaptureHint")), hotkeys);
+    hint->setProperty("LocalizationKey", QStringLiteral("ShortcutCaptureHint"));
+    hint->setWordWrap(true);
+    pageLayout(hotkeys)->addWidget(hint);
     interceptWinV_ = new oclero::qlementine::Switch(hotkeys);
 #ifdef Q_OS_WIN
     addCard(hotkeys, QStringLiteral("SettingsInterceptWinVCardHeader"), QStringLiteral("SettingsInterceptWinVCardDescription"), interceptWinV_);
@@ -514,16 +558,39 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
             button->setProperty("TooltipLocalizationKey", description);
         }
         addCard(hotkeys, QString::fromLatin1(definition.name), {}, button);
-        connect(button, &QPushButton::clicked, button, [button] {
-            button->beginCapture();
+        connect(button, &QPushButton::clicked, button, &ShortcutButton::beginCapture);
+        auto *clear = new QToolButton(button->parentWidget());
+        clear->setObjectName(QStringLiteral("ClearShortcut"));
+        clear->setIconSize(QSize(16, 16));
+        clear->setCursor(Qt::PointingHandCursor);
+        clear->setAttribute(Qt::WA_Hover);
+        clear->setFixedSize(24, 24);
+        auto policy = clear->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        clear->setSizePolicy(policy);
+        connect(button, &ShortcutButton::bindingAvailable, clear, &QWidget::setVisible);
+        const auto clearKey = QStringLiteral("ClearShortcut");
+        clear->setToolTip(AppLocalization::get(clearKey));
+        clear->setAccessibleName(clear->toolTip());
+        clear->setProperty("TooltipLocalizationKey", clearKey);
+        clear->setProperty("AccessibleLocalizationKey", clearKey);
+        button->parentWidget()->layout()->addWidget(clear);
+        connect(clear, &QToolButton::clicked, button, &ShortcutButton::clearBinding);
+        button->installEventFilter(this);
+        clear->installEventFilter(this);
+        connect(button, &ShortcutButton::captureChanged, this, [this](bool active) {
+            emit shortcutCaptureChanged(active);
+            window()->update();
         });
-        connect(button, &ShortcutButton::valueCaptured, this, [this, button, key = QString::fromLatin1(definition.key)](const QString &value) {
-            if (settings_.shortcutConflicts(value, key)) {
-                button->setText(button->previous_);
+        connect(button, &ShortcutButton::valueCaptured, this, [this, button, clear, key = QString::fromLatin1(definition.key)](const QString &value) {
+            if (!value.isEmpty() && settings_.shortcutConflicts(value, key)) {
                 QMessageBox::warning(this, AppLocalization::get(QStringLiteral("ShortcutConflictTitle")),
                     AppLocalization::format(QStringLiteral("ShortcutConflictMessage"), {AppSettings::shortcutDisplayText(value)}));
                 return;
             }
+            // 隐藏清除按钮前先转移焦点，避免焦点自动跳到下一项。
+            if (button->hasFocus() || clear->hasFocus()) setFocus(Qt::OtherFocusReason);
+            button->setBinding(value);
             if (key == QStringLiteral("GlobalHotKey")) settings_.globalHotKey = value;
             else if (key == QStringLiteral("SequenceCopyShortcut")) settings_.sequenceCopyShortcut = value;
             else if (key == QStringLiteral("SequencePasteShortcut")) settings_.sequencePasteShortcut = value;
@@ -535,6 +602,8 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
             else if (key == QStringLiteral("OpenShortcut")) settings_.openShortcut = value;
             else settings_.moreShortcut = value;
             persist();
+            // 与页签切换一样刷新透明宿主，包含文字宽度和清除按钮可见性的变化。
+            window()->update();
         });
     }
     addTab(hotkeys, QStringLiteral("SettingsHotKeyNavigationContent"));
@@ -674,6 +743,21 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     applyTheme();
 }
 
+bool SettingsDialog::eventFilter(QObject *watched, QEvent *event) {
+    // 只监听快捷键行的两个按钮，让透明窗口同步显示悬停和按下状态。
+    switch (event->type()) {
+    case QEvent::Enter:
+    case QEvent::Leave:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+        window()->update();
+        break;
+    default:
+        break;
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
 void SettingsDialog::paintEvent(QPaintEvent *) {
     // 抽屉自身绘制不透明圆角底色，滑动时不会透出下面的历史卡片。
     QPainter painter(this);
@@ -742,6 +826,23 @@ void SettingsDialog::applyTheme() {
         .arg(palette.color(QPalette::AlternateBase).name(), palette.color(QPalette::Mid).name(),
              palette.color(QPalette::Text).name(), palette.color(QPalette::Base).name()));
     const QIcon removeIcon = processRemoveIcon(processTags_, palette.color(QPalette::Text));
+    const auto ink = palette.color(QPalette::Text);
+    // 快捷键录入结束时鼠标往往仍在按钮上，悬停只使用中性色。
+    const auto shortcutStyle = QStringLiteral(
+        "QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:5px;padding:4px 8px;}"
+        "QPushButton:hover{background:rgba(%4,%5,%6,28);}"
+        "QPushButton:focus{border-color:%7;}")
+        .arg(ink.name(), palette.color(QPalette::AlternateBase).name(), palette.color(QPalette::Mid).name())
+        .arg(ink.red()).arg(ink.green()).arg(ink.blue()).arg(palette.color(QPalette::Highlight).name());
+    for (auto *button : shortcuts_) button->setStyleSheet(shortcutStyle);
+    const bool dark = palette.color(QPalette::Base).lightness() < 128;
+    const QIcon trashIcon = clearShortcutIcon(this, clearActionColor(dark));
+    const auto clearStyle = QStringLiteral(
+        "QToolButton{background:transparent;border:0;border-radius:5px;padding:0;}") + clearActionStyle(dark);
+    for (auto *clear : findChildren<QToolButton *>(QStringLiteral("ClearShortcut"))) {
+        clear->setIcon(trashIcon);
+        clear->setStyleSheet(clearStyle);
+    }
     for (auto *remove : processTags_->findChildren<QToolButton *>(QStringLiteral("RemoveProcessTag")))
         remove->setIcon(removeIcon);
     navigation_->update();
@@ -836,7 +937,8 @@ void SettingsDialog::loadControls(const AppSettings &settings) {
         {"PlainTextPasteShortcut", settings.plainTextPasteShortcut}, {"PreviewShortcut", settings.previewShortcut},
         {"PinShortcut", settings.pinShortcut}, {"PasteAsFileShortcut", settings.pasteAsFileShortcut},
         {"MoreShortcut", settings.moreShortcut}, {"OpenShortcut", settings.openShortcut}};
-    for (auto it = values.cbegin(); it != values.cend(); ++it) if (shortcuts_.contains(it.key())) shortcuts_[it.key()]->setText(it.value().isEmpty() ? AppLocalization::get(QStringLiteral("ShortcutNotSet")) : AppSettings::shortcutDisplayText(it.value()));
+    for (auto it = values.cbegin(); it != values.cend(); ++it)
+        static_cast<ShortcutButton *>(shortcuts_.value(it.key()))->setBinding(it.value());
     loading_ = false;
 }
 
@@ -881,8 +983,6 @@ void SettingsDialog::persist(bool preserveSkippedVersion) {
 
 void SettingsDialog::refreshLocalization() {
     setWindowTitle(AppLocalization::get(QStringLiteral("SettingsWindowTitle")));
-    if (settings_.openShortcut.isEmpty())
-        shortcuts_[QStringLiteral("OpenShortcut")]->setText(AppLocalization::get(QStringLiteral("ShortcutNotSet")));
     for (auto *label : findChildren<QLabel *>()) {
         const auto key = label->property("LocalizationKey").toString();
         if (!key.isEmpty()) label->setText(AppLocalization::get(key));
