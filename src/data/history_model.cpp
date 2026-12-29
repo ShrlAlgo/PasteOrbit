@@ -3,6 +3,7 @@
 
 #include <QCache>
 #include <QBuffer>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -290,8 +291,20 @@ void HistoryModel::setVisibleRows(int first, int last) {
                 QStringList paths;
                 for (const auto &path : QJsonDocument::fromJson(content).array())
                     if (path.isString()) paths.append(path.toString());
+                // 摘要可能在文件名前截断，直接从原始路径生成卡片文字。
+                QString names;
+                for (const auto &path : paths) {
+                    const auto name = QFileInfo(QDir::cleanPath(path)).fileName();
+                    if (!names.isEmpty()) names += QStringLiteral(", ");
+                    names += name.isEmpty() ? path : name;
+                    if (names.size() > 160) {
+                        names.truncate(160);
+                        names += QChar(0x2026);
+                        break;
+                    }
+                }
                 return ThumbnailResult{id, fileTypeIcon(content), label,
-                    !ClipboardContent::firstUnavailableFilePath(paths).isEmpty()};
+                    !ClipboardContent::firstUnavailableFilePath(paths).isEmpty(), names};
             }
             const auto bytes = HistoryStore(path).thumbnail(id);
             if (cancelled->loadRelaxed()) return ThumbnailResult{id, {}};

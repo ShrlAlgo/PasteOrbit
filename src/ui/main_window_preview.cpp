@@ -388,6 +388,8 @@ void MainWindow::toggleHoverPreview(QString id) {
             preview->setUndoRedoEnabled(false);
             const auto prepareTextView = [this](QTextEdit *view) {
                 view->setAcceptDrops(false);
+                view->setLineWrapMode(QTextEdit::WidgetWidth);
+                view->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
                 view->setFocusPolicy(Qt::StrongFocus);
                 view->viewport()->installEventFilter(this);
                 view->setFrameShape(QFrame::NoFrame);
@@ -400,7 +402,6 @@ void MainWindow::toggleHoverPreview(QString id) {
                 });
             };
             prepareTextView(preview);
-            preview->setLineWrapMode(QTextEdit::WidgetWidth);
             preview->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
             preview->setStyleSheet(QStringLiteral("QTextEdit{background:transparent;border:0;color:%1;}")
                 .arg(previewText.name()));
@@ -474,7 +475,6 @@ void MainWindow::toggleHoverPreview(QString id) {
                 prepareTextView(editor);
                 editor->setStyleSheet(preview->styleSheet());
                 editor->viewport()->setAutoFillBackground(false);
-                editor->setLineWrapMode(QTextEdit::NoWrap);
                 editor->hide();
                 static_cast<QVBoxLayout *>(layout)->insertWidget(1, editor, 1);
                 auto *edit = new QPushButton(AppLocalization::get(QStringLiteral("EditViewedText")), content);
