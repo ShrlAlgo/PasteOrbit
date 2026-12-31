@@ -18,24 +18,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Qt and MinGW
-        id: msys2
-        uses: msys2/setup-msys2@v2
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
         with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-qt6-base
-            mingw-w64-ucrt-x86_64-qt6-svg
+          version: '6.11.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          # QtSvg 已包含在基础安装包中，不能作为额外模块安装。
+          cache: true
 
       - name: Publish
         id: publish
         shell: pwsh
-        env:
-          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $releaseTag = $env:GITHUB_REF_NAME
           if ($releaseTag -notmatch '^v\d+\.\d+\.\d+$') {
@@ -49,9 +44,10 @@ jobs:
 
           $version = $releaseTag.Substring(1)
           .\Scripts\Publish.ps1 -Version $version
-          $bin = Join-Path $env:MSYS2_ROOT 'ucrt64\bin'
-          $env:PATH = "$bin;$env:PATH"
-          & (Join-Path $bin 'ctest.exe') --test-dir build/publish-ucrt64 -C Release --output-on-failure --no-tests=error
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsDirectory = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath
+          $ctest = Join-Path $vsDirectory 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
+          & $ctest --test-dir build/windows-msvc -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { throw "Windows 平台自检失败" }
 
           $archive = Get-ChildItem -LiteralPath .\dist -Filter 'PasteOrbit-*.zip' -File |
@@ -91,7 +87,7 @@ jobs:
             throw "未找到 Inno Setup 中文语言文件：$chineseLanguageFile"
           }
 
-          & $iscc "/DReleaseDir=$PWD\build\publish-ucrt64\bin\Release" "/DAppVersion=$env:PACKAGE_VERSION" '.\Scripts\Installer.iss'
+          & $iscc "/DReleaseDir=$PWD\build\windows-msvc\bin\Release" "/DAppVersion=$env:PACKAGE_VERSION" '.\Scripts\Installer.iss'
           if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup 编译失败，退出代码：$LASTEXITCODE"
           }

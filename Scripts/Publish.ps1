@@ -15,9 +15,19 @@ $toolchainDirectory = Join-Path $ucrtPrefix 'bin'
 $cmakePath = Join-Path $toolchainDirectory 'cmake.exe'
 $deployToolPath = Join-Path $toolchainDirectory 'windeployqt.exe'
 $dependencyToolPath = Join-Path $toolchainDirectory 'objdump.exe'
-# 本机优先使用 VS/MSVC；保留现有 CI 的 MinGW 发布路径。
-$qtBin = if (Test-Path -LiteralPath 'C:\Qt\bin\windeployqt.exe') { 'C:\Qt\bin' } else { Join-Path $repositoryRoot 'build\windows-msvc\qt-sdk\bin' }
+# 优先使用环境变量或本机安装的官方 Qt (MSVC)，未设置 MSYS2_ROOT 时默认走 MSVC 发布。
+$qtPrefix = if ($env:QT_ROOT_DIR -and (Test-Path -LiteralPath (Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'))) {
+    $env:QT_ROOT_DIR
+} elseif ($env:Qt6_DIR -and (Test-Path -LiteralPath (Join-Path $env:Qt6_DIR 'bin\windeployqt.exe'))) {
+    $env:Qt6_DIR
+} elseif (Test-Path -LiteralPath 'C:\Qt\bin\windeployqt.exe') {
+    'C:\Qt'
+} else {
+    Join-Path $repositoryRoot 'build\windows-msvc\qt-sdk'
+}
+$qtBin = Join-Path $qtPrefix 'bin'
 $useMsvc = (-not $env:MSYS2_ROOT) -and (Test-Path -LiteralPath (Join-Path $qtBin 'windeployqt.exe'))
+$ninjaPath = $null
 if ($useMsvc) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vsDirectory = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath
@@ -26,6 +36,7 @@ if ($useMsvc) {
     Enter-VsDevShell -VsInstallPath $vsDirectory -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     $toolchainDirectory = $qtBin
     $cmakePath = Join-Path $vsDirectory 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+    $ninjaPath = Join-Path $vsDirectory 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
     $deployToolPath = Join-Path $toolchainDirectory 'windeployqt.exe'
     $dependencyToolPath = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
 }
@@ -106,8 +117,23 @@ if ((-not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) -or (-not (Test-Pa
 $env:PATH = "$toolchainDirectory;$env:PATH"
 
 if ($useMsvc) {
-    # 本地发布复用日常 Release 构建及目标进程处理，不再维护第二份 MSVC 缓存。
-    & (Join-Path $PSScriptRoot 'Build.ps1') -Configuration Release -Version $Version
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        # CI 环境（如 VS 2022）使用 Ninja + MSVC 直接构建，不强依赖本机 VS 2026 preset。
+        & $cmakePath -S $repositoryRoot -B $buildDirectory -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DPASTEORBIT_VERSION=$Version" "-DCMAKE_PREFIX_PATH=$qtPrefix" `
+            "-DCMAKE_MAKE_PROGRAM=$ninjaPath"
+        if ($LASTEXITCODE -ne 0) {
+            throw "CMake 配置失败，退出代码：$LASTEXITCODE"
+        }
+
+        & $cmakePath --build $buildDirectory --parallel 4
+        if ($LASTEXITCODE -ne 0) {
+            throw "Qt Release 构建失败，退出代码：$LASTEXITCODE"
+        }
+    } else {
+        # 本地发布复用日常 Release 构建及目标进程处理，不再维护第二份 MSVC 缓存。
+        & (Join-Path $PSScriptRoot 'Build.ps1') -Configuration Release -Version $Version
+    }
 } else {
     & $cmakePath -S $repositoryRoot -B $buildDirectory -G Ninja -DCMAKE_BUILD_TYPE=Release `
         "-DPASTEORBIT_VERSION=$Version" "-DCMAKE_PREFIX_PATH=$ucrtPrefix" `

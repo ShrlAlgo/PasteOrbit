@@ -43,6 +43,12 @@ Push-Location -LiteralPath $repositoryRoot
 try {
     $env:MSBUILDDISABLENODEREUSE = '1'
     $configureArguments = @('--preset', 'windows-msvc')
+    if (-not (Test-Path -LiteralPath 'C:\Qt\bin\windeployqt.exe')) {
+        $localQt = Join-Path $repositoryRoot 'build\windows-msvc\qt-sdk'
+        if (Test-Path -LiteralPath (Join-Path $localQt 'bin\windeployqt.exe')) {
+            $configureArguments += "-DCMAKE_PREFIX_PATH=$localQt"
+        }
+    }
     if ($Version) { $configureArguments += "-DPASTEORBIT_VERSION=$Version" }
     & $cmakePath @configureArguments
     if ($LASTEXITCODE -ne 0) { throw "CMake 配置失败，退出代码：$LASTEXITCODE" }
