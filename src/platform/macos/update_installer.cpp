@@ -57,6 +57,19 @@ stage=
 mount=
 replaced=0
 success=0
+manual_install=0
+detach_mount() {
+    [ -n "$mount" ] || return 0
+    for _ in 1 2 3 4 5; do
+        if /usr/bin/hdiutil detach "$mount" -quiet 2>/dev/null; then
+            mount=
+            return 0
+        fi
+        /bin/sleep 1
+    done
+    /usr/bin/hdiutil detach "$mount" -force -quiet 2>/dev/null || true
+    mount=
+}
 cleanup() {
     result=$?
     trap - EXIT HUP INT TERM
@@ -66,7 +79,7 @@ cleanup() {
         fi
         if [ ! -e "$app" ]; then /bin/mv "$stage/Previous.app" "$app" || true; fi
     fi
-    if [ -n "$mount" ]; then /usr/bin/hdiutil detach "$mount" -quiet || true; fi
+    detach_mount
     # 回滚未成功时保留备份，不删除仅剩的原应用。
     if [ -n "$stage" ] && [ ! -e "$stage/Previous.app" ]; then
         case "$stage" in "$directory"/.PasteOrbit-update.*) /bin/rm -rf "$stage";; esac
@@ -76,7 +89,7 @@ cleanup() {
     /bin/rm -f "$0"
     if [ "$success" -eq 1 ]; then
         /bin/rm -f "$image"
-    else
+    elif [ "$manual_install" -ne 1 ]; then
         if ! /bin/kill -0 "$pid" 2>/dev/null && [ -d "$app" ]; then /usr/bin/open -n "$app" || true; fi
         /usr/bin/osascript - "$message" "$image" <<'APPLESCRIPT' || true
 on run argv
@@ -94,6 +107,7 @@ mount="$stage/Mount"
 /usr/bin/hdiutil attach "$image" -readonly -nobrowse -quiet -mountpoint "$mount" </dev/null
 candidate="$stage/PasteOrbit.app"
 /usr/bin/ditto "$mount/PasteOrbit.app" "$candidate"
+detach_mount
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$candidate/Contents/Info.plist")" = 'com.pasteorbit.PasteOrbit' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$candidate/Contents/Info.plist")" = "$version" ]
 /usr/bin/lipo -verify_arch "$arch" "$candidate/Contents/MacOS/PasteOrbit"
@@ -105,11 +119,18 @@ while /bin/kill -0 "$pid" 2>/dev/null; do
     /bin/sleep 1
     remaining=$((remaining - 1))
 done
-/bin/mv "$app" "$stage/Previous.app"
-/bin/mv "$candidate" "$app"
-replaced=1
-/usr/bin/open -n "$app"
-success=1
+if /bin/mv "$app" "$stage/Previous.app" 2>/dev/null; then
+    /bin/mv "$candidate" "$app"
+    replaced=1
+    /usr/bin/open -n "$app"
+    success=1
+elif /usr/bin/open "$image"; then
+    # 受 macOS 应用管理等权限限制无法原地替换时，直接用 Finder 打开已校验的 DMG 供拖放覆盖。
+    manual_install=1
+    exit 0
+else
+    exit 1
+fi
 )SH";
     QSaveFile scriptFile(scriptPath);
     if (!scriptFile.open(QIODevice::WriteOnly) || scriptFile.write(script) != script.size()
