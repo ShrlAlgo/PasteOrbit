@@ -309,16 +309,11 @@ void MainWindow::showPanel(bool fromTray, HWND requestedTarget) {
         }
         positionPanel(fromTray, bounds, control);
         if (!isVisible()) show();
-        if (passiveBrowsing_)
+        if (!passiveBrowsing_) activatePanel();
+        if (passiveBrowsing_ || isPinned_)
             SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        else activatePanel();
-        if (!startupUpdateCheckRequested_) {
-            startupUpdateCheckRequested_ = true;
-            emit firstPanelShown();
-        }
-        if (isPinned_) SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, 0, 0, 0, 0,
-                                    SWP_NOMOVE | SWP_NOSIZE);
+        emit panelShown();
         // 无新记录时继续浏览原位置；隐藏期间有新记录才重新展示最新内容。
         if (newHistoryAvailable_) {
             searchTimer_.stop();

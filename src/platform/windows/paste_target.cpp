@@ -44,6 +44,9 @@ Result send(quintptr windowId, quintptr focusId, bool keepFocus, bool directText
         || GetAsyncKeyState(VK_RWIN) & 0x8000) return Result::WaitingForModifiers;
 
     // 仅在主动激活后恢复输入控件，非激活浏览保持目标已有焦点。
+    wchar_t controlClass[32]{};
+    const bool nativeEdit = focus && GetClassNameW(focus, controlClass, 32)
+        && QString::fromWCharArray(controlClass).compare(QStringLiteral("Edit"), Qt::CaseInsensitive) == 0;
     if (focus && !keepFocus) {
         if (!IsWindow(focus) || (focus != window && !IsChild(window, focus))) return Result::Failed;
         const DWORD targetThread = GetWindowThreadProcessId(focus, nullptr);
@@ -54,13 +57,15 @@ Result send(quintptr windowId, quintptr focusId, bool keepFocus, bool directText
         if (attached) AttachThreadInput(currentThread, targetThread, FALSE);
         GUITHREADINFO info{};
         info.cbSize = sizeof(info);
-        if (!GetGUIThreadInfo(targetThread, &info) || info.hwndFocus != focus
-            || GetForegroundWindow() != window) return Result::Failed;
+        if (!GetGUIThreadInfo(targetThread, &info) || info.hwndFocus != focus) {
+            // 框架可能将焦点交给宿主或其子窗口。拒绝向无关控件或其他窗口发送。
+            if (copy || nativeEdit || !GetGUIThreadInfo(0, &info) || !info.hwndFocus
+                || (info.hwndFocus != focus && !IsChild(focus, info.hwndFocus)
+                    && !IsChild(info.hwndFocus, focus))) return Result::Failed;
+        }
+        if (GetForegroundWindow() != window) return Result::Failed;
     }
-    wchar_t controlClass[32]{};
-    const bool nativeEdit = !copy && directText && focus && GetClassNameW(focus, controlClass, 32)
-        && QString::fromWCharArray(controlClass).compare(QStringLiteral("Edit"), Qt::CaseInsensitive) == 0;
-    if (nativeEdit) {
+    if (!copy && directText && nativeEdit) {
         // 异步投递给原生 Edit，避免同步等待期间阻塞本线程响应剪贴板延迟渲染。
         return PostMessageW(focus, WM_PASTE, 0, 0) ? Result::Sent : Result::Failed;
     }

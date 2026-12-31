@@ -62,10 +62,7 @@ void MainWindow::showPanel(bool fromTray, PanelTarget requestedTarget) {
     MacIntegration::preparePanel(static_cast<quintptr>(winId()));
     show();
     activatePanel();
-    if (!startupUpdateCheckRequested_) {
-        startupUpdateCheckRequested_ = true;
-        emit firstPanelShown();
-    }
+    emit panelShown();
     if (newHistoryAvailable_) {
         searchTimer_.stop();
         const QSignalBlocker blocker(searchBox_);

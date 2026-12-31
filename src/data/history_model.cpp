@@ -244,6 +244,10 @@ void HistoryModel::setVisibleRows(int first, int last) {
         if (row < 0) continue;
         const auto &item = items_.at(row);
         if (thumbnails_.contains(id) || thumbnailLoads_.contains(id)) continue;
+        // 摘要截断或格式未知时保留正文识别，避免漏掉后半段的表格及 Markdown。
+        if (item.kind == 0 && item.formatLabel == QStringLiteral("PlainTextFormat")
+            && item.searchTextLength <= 160 && item.searchTextLength == item.preview.size()
+            && !ClipboardContent::mayContainFormattedText(item.preview)) continue;
         const auto cancelled = QSharedPointer<QAtomicInteger<bool>>::create(false);
         thumbnailLoads_.insert(id, cancelled);
         const int kind = item.kind;

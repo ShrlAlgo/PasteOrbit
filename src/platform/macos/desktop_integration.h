@@ -22,5 +22,4 @@ bool canUpdateApplication();
 bool startUpdate(const QString &imagePath, const QString &version, const QString &failureMessage);
 void installDockReopenHandler(QObject *context, std::function<void()> reopen);
 void setAlwaysOnTop(quintptr view, bool pinned);
-int runPlatformChecks();
 }

@@ -299,6 +299,13 @@ ContentMetadata contentMetadata(const QByteArray &content, int kind) {
     return result;
 }
 
+// 摘要中的换行已被空格替代，只排除完全不含表格或 Markdown 标记的文本。
+bool mayContainFormattedText(const QString &text) {
+    static const QRegularExpression marker(QStringLiteral(
+        R"(\t|[#>\[]|~~~|```|\*\*|__|===|---|(?:[-+*]|\d+[.)]) )"));
+    return marker.match(text).hasMatch();
+}
+
 bool isMarkdownContent(const TextContent &content) {
     if (content.markdown) return true;
     // 自动链接和 HTML 注释也可出现在 Markdown 开头，仅排除完整标记文档。

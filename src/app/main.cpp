@@ -1,3 +1,4 @@
+#include "platform_check.h"
 #include "app_settings.h"
 #include "localization.h"
 #include "main_window.h"
@@ -143,10 +144,8 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationVersion(QStringLiteral(PASTEORBIT_VERSION));
     application.setQuitOnLastWindowClosed(false);
     QPixmapCache::setCacheLimit(2048);
-#ifdef Q_OS_MACOS
     if (application.arguments().contains(QStringLiteral("--platform-check")))
-        return MacIntegration::runPlatformChecks();
-#endif
+        return runPlatformChecks();
 
 #ifdef Q_OS_WIN
     QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
@@ -284,7 +283,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&window, &MainWindow::checkUpdatesRequested, &updateService, [&updateService, &window] {
         updateService.check(&window, window.settingsPath());
     });
-    QObject::connect(&window, &MainWindow::firstPanelShown, &updateService, [&updateService, &window] {
+    QObject::connect(&window, &MainWindow::panelShown, &updateService, [&updateService, &window] {
         updateService.check(&window, window.settingsPath(), true);
     });
     QObject::connect(&window, &MainWindow::exitRequested, &application, &QApplication::quit);

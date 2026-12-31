@@ -23,7 +23,5 @@ FetchContent_Declare(Qlementine
 )
 FetchContent_MakeAvailable(Qlementine)
 set_target_properties(qlementinestyleplugin PROPERTIES EXCLUDE_FROM_ALL TRUE)
-if(APPLE)
-    enable_testing()
-endif()
+enable_testing()
 add_subdirectory(src)

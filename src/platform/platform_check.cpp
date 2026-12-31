@@ -1,4 +1,6 @@
-#include "desktop_integration.h"
+#include "platform_check.h"
+#include "clipboard_content.h"
+#include "text_formats.h"
 #include "data_protection.h"
 #include "app_settings.h"
 #include "history_store.h"
@@ -12,7 +14,6 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
-namespace MacIntegration {
 int runPlatformChecks() {
     // 仅在显式自检时运行；所有历史、备份和设置写入当前构建目录下的临时目录。
     AppLocalization::load(QStringLiteral("en-US"));
@@ -26,7 +27,7 @@ int runPlatformChecks() {
     const auto first = DataProtection::protect(content);
     const auto second = DataProtection::protect(content);
     if (!check(first && second && *first != *second && DataProtection::unprotect(*first) == content,
-               "keychain encryption and random IV")) return 1;
+               "randomized encryption")) return 1;
     auto damaged = *first;
     damaged[20] = static_cast<char>(damaged[20] ^ 1);
     if (!check(!DataProtection::unprotect(damaged) && !DataProtection::unprotect(first->first(10))
@@ -39,12 +40,27 @@ int runPlatformChecks() {
     const QString backupPath = temporary.filePath(QStringLiteral("history.pasteorbit"));
     const HistoryStore store(database);
     ClipboardCapture capture;
-    capture.searchText = QStringLiteral("macOS platform check");
+    capture.searchText = QStringLiteral("platform check");
     capture.content = content;
     HistoryItem item;
     if (!check(store.initialize().isEmpty() && store.save(capture, &item).isEmpty()
                && store.content(item.id) == content, "encrypted history storage")) return 1;
     AppSettings settings;
+    const auto plain = ClipboardContent::decodeTextContent(QByteArray("plain text"));
+    const auto markdown = ClipboardContent::decodeTextContent(QByteArray("# Heading"));
+    if (!check(plain.text == QStringLiteral("plain text") && !ClipboardContent::isMarkdownContent(plain)
+               && ClipboardContent::isMarkdownContent(markdown), "plain and Markdown detection")) return 1;
+    if (!check(!ClipboardContent::mayContainFormattedText(plain.text)
+               && ClipboardContent::mayContainFormattedText(markdown.text)
+               && ClipboardContent::mayContainFormattedText(QStringLiteral("name\tvalue"))
+               && ClipboardContent::mayContainFormattedText(QStringLiteral("title ---"))
+               && ClipboardContent::mayContainFormattedText(QStringLiteral("1. one 2. two"))
+               && ClipboardContent::mayContainFormattedText(QStringLiteral("[link](url)")),
+               "card preview format filter")) return 1;
+    const TextTable table{{QStringLiteral("name"), QStringLiteral("value")},
+                          {QStringLiteral("item"), QStringLiteral("42")}};
+    if (!check(parseTableText(tableEditText(table)) == table, "table edit roundtrip")) return 1;
+#ifdef Q_OS_MACOS
     if (!check(AppSettings::shortcutDisplayText(QStringLiteral("Ctrl + O")) == QStringLiteral("⌘O")
                && AppSettings::shortcutDisplayText(QStringLiteral("Alt + V")) == QStringLiteral("⌥V")
                && AppSettings::shortcutDisplayText(QStringLiteral("Meta + O")) == QStringLiteral("⌃O")
@@ -102,6 +118,7 @@ int runPlatformChecks() {
     if (!check(writeSettings(legacy)
                && AppSettings::load(settingsPath).globalHotKey == QStringLiteral("Ctrl+Shift+V"),
                "migration runs only once")) return 1;
+#endif
     if (!check(settings.save(settingsPath)
                && AppSettings::load(settingsPath).globalHotKey == settings.globalHotKey
                && AppSettings::load(settingsPath).sequencePasteShortcut == settings.sequencePasteShortcut,
@@ -124,5 +141,4 @@ int runPlatformChecks() {
                && store.content(item.id) == content, "corrupt backup preserves current history")) return 1;
     qInfo() << "PASS: encryption, storage, backup and tamper checks";
     return 0;
-}
 }

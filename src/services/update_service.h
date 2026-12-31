@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 
 #include <QObject>
 #include <QPointer>
@@ -44,6 +45,8 @@ private:
     QString downloadError_;
     QFile *downloadFile_ = nullptr;
     QPointer<QProgressDialog> progressDialog_;
+    QElapsedTimer lastFailedCheck_;
+    bool checkSucceeded_ = false;
     bool checking_ = false;
     bool downloading_ = false;
     bool automatic_ = false;

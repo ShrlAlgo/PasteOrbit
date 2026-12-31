@@ -66,7 +66,7 @@ public:
 signals:
     void settingsRequested();
     void checkUpdatesRequested();
-    void firstPanelShown();
+    void panelShown();
     void exitRequested();
 
 protected:
@@ -208,7 +208,6 @@ private:
     bool closingForExit_ = false;
     bool suppressClipboardCapture_ = false;
     bool captureSaving_ = false;
-    bool startupUpdateCheckRequested_ = false;
     qint64 lastPasteFileCleanup_ = 0;
     quint32 lastClipboardSequence_ = 0;
     quint32 ownClipboardSequence_ = 0;
@@ -219,6 +218,9 @@ private:
     bool dragging_ = false;
 #ifdef Q_OS_WIN
     HHOOK winVHook_ = nullptr;
+    HWINEVENTHOOK foregroundHook_ = nullptr;
+    static void CALLBACK foregroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
+    void syncForegroundWindow();
     HHOOK panelKeyboardHook_ = nullptr;
     HHOOK panelMouseHook_ = nullptr;
     std::bitset<256> swallowedPanelKeys_;

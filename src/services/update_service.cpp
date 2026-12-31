@@ -70,6 +70,8 @@ UpdateService::UpdateService(QObject *parent)
 
 void UpdateService::check(QWidget *parent, const QString &settingsPath, bool automatic) {
     if (checking_ || downloading_) return;
+    // 自动检查失败后，冷却五分钟再由下次打开面板触发。手动检查不受限。
+    if (automatic && (checkSucceeded_ || (lastFailedCheck_.isValid() && lastFailedCheck_.elapsed() < 300000))) return;
     parent_ = parent;
     settingsPath_ = settingsPath;
     automatic_ = automatic;
@@ -97,6 +99,7 @@ void UpdateService::handleCheckFinished(QNetworkReply *reply) {
     const auto networkError = reply->error();
     reply->deleteLater();
     if (networkError != QNetworkReply::NoError) {
+        lastFailedCheck_.start();
         if (!automatic_ && prepareDialog())
             showUpdateMessage(parent_, QMessageBox::Warning, localized(QStringLiteral("UpdateCheckFailedTitle")),
                                  localized(QStringLiteral("UpdateCheckFailedMessage")));
@@ -115,12 +118,14 @@ void UpdateService::handleCheckFinished(QNetworkReply *reply) {
     const QVersionNumber currentVersion = QVersionNumber::fromString(QApplication::applicationVersion());
     if (!document.isObject() || !versionPattern.match(releaseTag_).hasMatch()
         || latestVersion.isNull() || currentVersion.isNull() || !isHttpsUrl(releaseUrl_)) {
+        lastFailedCheck_.start();
         if (!automatic_ && prepareDialog())
             showUpdateMessage(parent_, QMessageBox::Warning, localized(QStringLiteral("UpdateCheckFailedTitle")),
                                  localized(QStringLiteral("UpdateCheckFailedMessage")));
         return;
     }
 
+    checkSucceeded_ = true;
     installerUrl_ = QUrl{};
     installerName_.clear();
     installerSize_ = 0;

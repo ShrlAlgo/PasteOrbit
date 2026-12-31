@@ -1,5 +1,6 @@
 add_executable(PasteOrbitNative WIN32
     app/main.cpp
+    platform/platform_check.cpp
     app/app_settings.cpp
     app/localization.cpp
     data/history_store.cpp
@@ -18,8 +19,11 @@ add_executable(PasteOrbitNative WIN32
 target_include_directories(PasteOrbitNative PRIVATE app data services ui platform)
 # 平台实现由构建选择，存储层只依赖不含系统类型的接口。
 if(WIN32)
+    add_test(NAME windows-platform COMMAND PasteOrbitNative --platform-check)
+    set_tests_properties(windows-platform PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 60)
     target_sources(PasteOrbitNative PRIVATE
         app/app.rc
+        ui/main_window_input.cpp
         ui/main_window_position.cpp
         platform/windows/data_protection.cpp
         platform/windows/paste_target.cpp
@@ -28,7 +32,6 @@ elseif(APPLE)
     target_sources(PasteOrbitNative PRIVATE
         platform/macos/desktop_integration.mm
         platform/macos/update_installer.cpp
-        platform/macos/platform_check.cpp
         platform/macos/data_protection.cpp
         platform/macos/global_hotkey.cpp
         platform/macos/paste_target.mm

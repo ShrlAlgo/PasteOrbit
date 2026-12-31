@@ -44,6 +44,7 @@ QHash<QString, QByteArray> captureHtmlImages(const QString &html);
 QHash<QString, QImage> previewHtmlImages(const QString &html, const QHash<QString, QByteArray> &images);
 void normalizeUnicodeText(TextContent &content);
 QString textFormatLabel(const TextContent &content, bool markdown = false);
+bool mayContainFormattedText(const QString &text);
 bool isMarkdownContent(const TextContent &content);
 QPair<QString, QByteArray> textFileContent(const TextContent &content);
 }
