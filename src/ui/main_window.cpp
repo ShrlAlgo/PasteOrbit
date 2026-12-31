@@ -2,6 +2,7 @@
 
 #include "history_delegate.h"
 #include "history_model.h"
+#include "lan_sync_service.h"
 #include "localization.h"
 #include "settings_dialog.h"
 #include "clipboard_content.h"
@@ -644,6 +645,33 @@ MainWindow::MainWindow(QString dataDirectory, AppSettings settings)
         });
     }
     cleanupPasteFiles();
+    lanSync_ = new LanSyncService(databasePath_, this);
+    connect(lanSync_, &LanSyncService::clipboardReceived, this,
+            [this](int kind, const QString &text, const QImage &image, const QStringList &files) {
+        // 同步写入电脑当前剪贴板，手机发送后可直接在电脑 Ctrl+V，同时避免重复捕获入库。
+        auto *mime = new QMimeData();
+        if (kind == 0 && !text.isEmpty()) {
+            mime->setText(text);
+        } else if (kind == 1 && !image.isNull()) {
+            mime->setImageData(image);
+        } else if (kind == 2 && !files.isEmpty()) {
+            QList<QUrl> urls;
+            for (const auto &path : files) urls.push_back(QUrl::fromLocalFile(path));
+            mime->setUrls(urls);
+        } else {
+            delete mime;
+            return;
+        }
+        QApplication::clipboard()->setMimeData(mime);
+        ownClipboardSequence_ = clipboardSequence();
+        lastClipboardSequence_ = ownClipboardSequence_;
+    });
+    connect(lanSync_, &LanSyncService::historyUpdated, this, [this] {
+        historyDirty_ = true;
+        newHistoryAvailable_ = !isVisible();
+        if (isVisible()) refreshHistory(hoverPreview_ != nullptr);
+    });
+    updateLanSync();
 }
 
 MainWindow::~MainWindow() {
@@ -684,6 +712,7 @@ void MainWindow::beginStorageOperation() {
     restoreWasPaused_ = paused_;
     paused_ = true;
     captureTimer_.stop();
+    if (lanSync_) lanSync_->stop();
     // 先取消排队的读取，再等待已运行任务释放数据库，避免备份被过期预览拖住。
     historyGeneration_->fetchAndAddRelaxed(1);
     pasteGeneration_->fetchAndAddRelaxed(1);
@@ -715,6 +744,7 @@ void MainWindow::finishStorageOperation(bool restored) {
         applySettings(restoredSettings);
         reloadGroups();
     }
+    updateLanSync();
     refreshHistory();
 }
 
@@ -1181,6 +1211,9 @@ void MainWindow::applySettings(const AppSettings &settings) {
         || settings_.sequenceCopyShortcut != settings.sequenceCopyShortcut
         || settings_.sequencePasteShortcut != settings.sequencePasteShortcut;
     const bool winVChanged = settings_.interceptWindowsClipboardShortcut != settings.interceptWindowsClipboardShortcut;
+    const bool lanSyncChanged = settings_.lanSyncEnabled != settings.lanSyncEnabled
+        || settings_.lanSyncPort != settings.lanSyncPort
+        || settings_.lanSyncToken != settings.lanSyncToken;
     const bool cleanupChanged = settings_.retentionDays != settings.retentionDays
         || settings_.maxHistoryEntries != settings.maxHistoryEntries;
     settings_ = settings;
@@ -1213,6 +1246,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
     }
     if (hotkeyChanged) registerHotkey();
     if (winVChanged) updateWinVHook();
+    if (lanSyncChanged) updateLanSync();
     updateTrayTooltip();
     updateGroupButtons();
     if (cleanupChanged) {
@@ -1229,6 +1263,22 @@ void MainWindow::applySettings(const AppSettings &settings) {
         watcher->setFuture(QtConcurrent::run(&writePool_, [path, retention, maximum] {
             return HistoryStore(path).cleanup(retention, maximum);
         }));
+    }
+}
+
+void MainWindow::updateLanSync() {
+    if (!lanSync_) return;
+    if (!settings_.lanSyncEnabled) {
+        lanSync_->stop();
+        return;
+    }
+    if (settings_.lanSyncToken.isEmpty()) {
+        settings_.lanSyncToken = LanSyncService::generateToken();
+        settings_.save(settingsPath_);
+    }
+    QString error;
+    if (!lanSync_->start(settings_.lanSyncPort, settings_.lanSyncToken, &error)) {
+        showStatus(AppLocalization::format(QStringLiteral("SettingsLanSyncStartFailed"), {error}));
     }
 }
 

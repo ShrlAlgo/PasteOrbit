@@ -39,6 +39,9 @@ struct AppSettings {
     int retentionDays = 30;
     int maxHistoryEntries = 5000;
     QString skippedUpdateVersion;
+    bool lanSyncEnabled = false;
+    int lanSyncPort = 48764;
+    QString lanSyncToken;
 
     static AppSettings load(const QString &path);
     static QString normalizedShortcut(QString value);

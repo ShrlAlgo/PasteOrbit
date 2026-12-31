@@ -26,6 +26,7 @@ PasteOrbit is a Qt Widgets desktop clipboard history manager with a Windows rele
 - Supports excluding clipboard records from specified applications.
 - The tray menu pauses clipboard monitoring for 10 minutes, shows the paused state, and lets users resume early.
 - Supports encrypted local backup and restore.
+- Supports optional LAN & iOS sync via a mobile web page (QR scan) and iOS Shortcuts API.
 - Supports checking for updates, downloading installers, and upgrading in place.
 - Supports Chinese and English interfaces, plus light and dark themes.
 - Uses a compact layout by default and supports configurable shortcuts, retention days, and history limits.
@@ -43,6 +44,28 @@ Select a record, press **Space** to preview it, then choose **Edit**. **Done** s
 - **Standalone HTML tables** use tabs between cells and new lines between rows. Keep the column count consistent so the preview can render the table again.
 - **HTML and RTF** edits are saved as plain text. Formatting and embedded images are lost. Choose **Cancel** to keep the original record.
 
+## LAN & iOS Sync
+
+Enable **Settings → Privacy → LAN & iOS Sync** to run a lightweight local HTTP server (default port `48764`, private LAN IPv4 only, authenticated with a random 64-char token; off by default).
+
+### Web page (recommended, zero setup)
+
+1. Connect your iPhone to the same Wi-Fi network and scan the **Web QR** code with the iPhone Camera to open the page in Safari.
+2. Tap the **Share** button at the bottom of Safari, then choose **Add to Home Screen** for one-tap access. Multiple PCs (such as work and home) can each be saved as separate home-screen icons.
+3. **PC → iPhone**: Copy normally on the PC; the web page silently refreshes every 3 seconds and supports search, **Load more** pagination, copying text, viewing/downloading full-resolution images (long-press an image on iOS to copy or save to Photos), and downloading files.
+4. **iPhone → PC**: Paste text (auto-submitted) or pick photos/files at the top of the page to add them directly to the PC's current clipboard and history.
+
+If Windows Defender Firewall blocks access from your phone, allow `PasteOrbit.exe` on Private networks in Windows Security, or allow inbound TCP port `48764` for the Private profile in an elevated PowerShell.
+
+### iOS Shortcuts (optional)
+
+For Share Sheet or Back Tap triggers:
+
+- Use **Copy Shortcuts config** in Settings to copy `endpoint`, `pingUrl`, `sendUrl`, `latestUrl`, and `token`.
+- **Send to PC**: `Get Clipboard` (or Shortcut Input) → `Get Contents of URL` (`POST` to `sendUrl`, header `Authorization: Bearer <token>`, request body set to File).
+- **Pull from PC**: `Get Contents of URL` (`GET` `latestUrl` with the same header) → `Copy to Clipboard`.
+- **Multi-PC switching**: Switch to **Shortcuts QR** (`PasteOrbitPair`) or match the current Wi-Fi SSID via `Get Network Details` to route automatically between work and home PCs.
+
 ## System Requirements
 
 - Windows 10 version 1809 or later.
@@ -58,7 +81,7 @@ Select a record, press **Space** to preview it, then choose **Edit**. **Done** s
 - The executable and Qt dependencies reside in `build\windows-msvc\bin\Debug` or `bin\Release`.
 - `Scripts\Publish.ps1` deploys runtime dependencies to the Release output directory and writes the ZIP to `dist`.
 - Inno Setup 6 builds the installer from `Scripts\Installer.iss` and writes it to `dist`.
-- Local publishing reuses the Release build in `build/windows-msvc` with `C:\Qt` and VS tools; CI retains its MinGW build path.
+- Both local publishing and Windows CI build with MSVC and official Qt 6.11.1, reusing the Release output in `build/windows-msvc`.
 
 Sources in `src` are grouped into `app` (startup, settings, localization), `data` (history storage and model), `services` (backup and updates), `ui` (windows and cards), `platform` (data protection, global hotkeys, and paste target interaction), and `resources` (icons, resource manifest, and localized strings).
 Platform implementations reside in `src/platform/windows` and `src/platform/macos`.

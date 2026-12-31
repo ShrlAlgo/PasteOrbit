@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QHash>
+#include <QPixmap>
 
 class QAbstractButton;
 class QComboBox;
@@ -46,6 +47,7 @@ private:
     void restoreDefaults();
     void exportBackup();
     void restoreBackup();
+    void updateLanSyncUi();
     void refreshLocalization();
 
     AppSettings settings_;
@@ -59,7 +61,16 @@ private:
     QAbstractButton *moveToTopAfterPaste_ = nullptr;
     QAbstractButton *monitorImages_ = nullptr;
     QAbstractButton *monitorFiles_ = nullptr;
+    QAbstractButton *lanSyncEnabled_ = nullptr;
     QAbstractButton *interceptWinV_ = nullptr;
+    QWidget *lanSyncPanel_ = nullptr;
+    QLabel *lanSyncQr_ = nullptr;
+    QLabel *lanSyncUrl_ = nullptr;
+    bool lanSyncShortcutsQrMode_ = false;
+    QString lanSyncIp_;
+    QString lanSyncCacheKey_;
+    QPixmap lanSyncWebPixmap_;
+    QPixmap lanSyncShortcutsPixmap_;
     QComboBox *theme_ = nullptr;
     QComboBox *language_ = nullptr;
     QComboBox *retention_ = nullptr;

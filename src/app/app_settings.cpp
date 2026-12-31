@@ -189,6 +189,10 @@ AppSettings AppSettings::load(const QString &path) {
     if (settings.retentionDays <= 0) settings.retentionDays = AppSettings{}.retentionDays;
     if (settings.maxHistoryEntries <= 0) settings.maxHistoryEntries = AppSettings{}.maxHistoryEntries;
     settings.skippedUpdateVersion = json.value(QStringLiteral("SkippedUpdateVersion")).toString();
+    settings.lanSyncEnabled = json.value(QStringLiteral("LanSyncEnabled")).toBool(false);
+    settings.lanSyncPort = json.value(QStringLiteral("LanSyncPort")).toInt(settings.lanSyncPort);
+    if (settings.lanSyncPort < 1024 || settings.lanSyncPort > 65535) settings.lanSyncPort = AppSettings{}.lanSyncPort;
+    settings.lanSyncToken = json.value(QStringLiteral("LanSyncToken")).toString().trimmed();
     if (!json.contains(QStringLiteral("SequenceCopyShortcut")) && settings.shortcutConflicts(settings.sequenceCopyShortcut, QStringLiteral("SequenceCopyShortcut"))) settings.sequenceCopyShortcut.clear();
     if (!json.contains(QStringLiteral("SequencePasteShortcut")) && settings.shortcutConflicts(settings.sequencePasteShortcut, QStringLiteral("SequencePasteShortcut"))) settings.sequencePasteShortcut.clear();
     return settings;
@@ -226,6 +230,9 @@ bool AppSettings::save(const QString &path) const {
     json.insert(QStringLiteral("RetentionDays"), retentionDays);
     json.insert(QStringLiteral("MaxHistoryEntries"), maxHistoryEntries);
     json.insert(QStringLiteral("SkippedUpdateVersion"), skippedUpdateVersion);
+    json.insert(QStringLiteral("LanSyncEnabled"), lanSyncEnabled);
+    json.insert(QStringLiteral("LanSyncPort"), lanSyncPort);
+    json.insert(QStringLiteral("LanSyncToken"), lanSyncToken);
     QSaveFile file(path);
     const QByteArray bytes = QJsonDocument(json).toJson(QJsonDocument::Indented);
     return file.open(QIODevice::WriteOnly)

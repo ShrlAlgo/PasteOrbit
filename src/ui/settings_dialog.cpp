@@ -1,6 +1,7 @@
 #include "settings_dialog.h"
 
 #include "backup_service.h"
+#include "lan_sync_service.h"
 #include "localization.h"
 #include "portable_icons.h"
 
@@ -9,6 +10,7 @@
 #include <oclero/qlementine/style/Theme.hpp>
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -22,6 +24,8 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -37,6 +41,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QSysInfo>
 #include <QWheelEvent>
 #include <QTabBar>
 #include <QTimer>
@@ -675,6 +680,100 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     addCard(privacy, QStringLiteral("SettingsBackupCardHeader"), QStringLiteral("SettingsBackupCardDescription"), backupRow);
     connect(exportButton, &QPushButton::clicked, this, &SettingsDialog::exportBackup);
     connect(restoreButton, &QPushButton::clicked, this, &SettingsDialog::restoreBackup);
+
+    auto *lanSyncHeading = new QLabel(AppLocalization::get(QStringLiteral("SettingsLanSyncSectionText")), privacy);
+    lanSyncHeading->setObjectName(QStringLiteral("SectionHeading"));
+    lanSyncHeading->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncSectionText"));
+    pageLayout(privacy)->addWidget(lanSyncHeading);
+    lanSyncEnabled_ = new oclero::qlementine::Switch(privacy);
+    addCard(privacy, QStringLiteral("SettingsLanSyncHeader"), QStringLiteral("SettingsLanSyncDescription"), lanSyncEnabled_);
+    lanSyncPanel_ = new QWidget(privacy);
+    auto *lanLayout = new QVBoxLayout(lanSyncPanel_);
+    lanLayout->setContentsMargins(0, 4, 0, 4);
+    lanLayout->setSpacing(6);
+    auto *lanHint = new QLabel(AppLocalization::get(QStringLiteral("SettingsLanSyncScanHint")), lanSyncPanel_);
+    lanHint->setObjectName(QStringLiteral("MutedText"));
+    lanHint->setWordWrap(true);
+    lanHint->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncScanHint"));
+    lanLayout->addWidget(lanHint);
+    auto *qrModeRow = new QHBoxLayout;
+    qrModeRow->setContentsMargins(0, 0, 0, 0);
+    qrModeRow->setSpacing(6);
+    auto *webQrButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncWebQr")), lanSyncPanel_);
+    auto *shortcutsQrButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncShortcutsQr")), lanSyncPanel_);
+    webQrButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncWebQr"));
+    shortcutsQrButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncShortcutsQr"));
+    webQrButton->setCheckable(true);
+    shortcutsQrButton->setCheckable(true);
+    webQrButton->setChecked(true);
+    qrModeRow->addWidget(webQrButton, 1);
+    qrModeRow->addWidget(shortcutsQrButton, 1);
+    lanLayout->addLayout(qrModeRow);
+    connect(webQrButton, &QPushButton::clicked, this, [this, webQrButton, shortcutsQrButton] {
+        webQrButton->setChecked(true);
+        shortcutsQrButton->setChecked(false);
+        if (!lanSyncShortcutsQrMode_) return;
+        lanSyncShortcutsQrMode_ = false;
+        updateLanSyncUi();
+        if (window()) window()->update();
+    });
+    connect(shortcutsQrButton, &QPushButton::clicked, this, [this, webQrButton, shortcutsQrButton] {
+        shortcutsQrButton->setChecked(true);
+        webQrButton->setChecked(false);
+        if (lanSyncShortcutsQrMode_) return;
+        lanSyncShortcutsQrMode_ = true;
+        updateLanSyncUi();
+        if (window()) window()->update();
+    });
+    lanSyncQr_ = new QLabel(lanSyncPanel_);
+    lanSyncQr_->setAlignment(Qt::AlignCenter);
+    lanLayout->addWidget(lanSyncQr_, 0, Qt::AlignHCenter);
+    lanSyncUrl_ = new QLabel(lanSyncPanel_);
+    lanSyncUrl_->setObjectName(QStringLiteral("MutedText"));
+    lanSyncUrl_->setWordWrap(true);
+    lanSyncUrl_->setAlignment(Qt::AlignCenter);
+    lanSyncUrl_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    lanLayout->addWidget(lanSyncUrl_);
+    auto *lanButtons = new QHBoxLayout;
+    lanButtons->setContentsMargins(0, 0, 0, 0);
+    lanButtons->setSpacing(6);
+    auto *copyUrlButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncCopyUrl")), lanSyncPanel_);
+    auto *copyShortcutsButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncCopyShortcuts")), lanSyncPanel_);
+    auto *resetTokenButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncResetToken")), lanSyncPanel_);
+    copyUrlButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncCopyUrl"));
+    copyShortcutsButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncCopyShortcuts"));
+    resetTokenButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncResetToken"));
+    lanButtons->addWidget(copyUrlButton, 1);
+    lanButtons->addWidget(copyShortcutsButton, 1);
+    lanLayout->addLayout(lanButtons);
+    lanLayout->addWidget(resetTokenButton);
+    pageLayout(privacy)->addWidget(lanSyncPanel_);
+    connect(copyUrlButton, &QPushButton::clicked, this, [this] {
+        const QString ip = LanSyncService::preferredLanAddress();
+        if (ip.isEmpty() || settings_.lanSyncToken.isEmpty()) return;
+        const QString url = QStringLiteral("http://%1:%2/?token=%3")
+            .arg(ip, QString::number(settings_.lanSyncPort), settings_.lanSyncToken);
+        QDesktopServices::openUrl(QUrl(url));
+    });
+    connect(copyShortcutsButton, &QPushButton::clicked, this, [this] {
+        const QString ip = LanSyncService::preferredLanAddress();
+        if (ip.isEmpty() || settings_.lanSyncToken.isEmpty()) return;
+        const QString base = QStringLiteral("http://%1:%2").arg(ip, QString::number(settings_.lanSyncPort));
+        QJsonObject config;
+        config.insert(QStringLiteral("host"), QSysInfo::machineHostName());
+        config.insert(QStringLiteral("endpoint"), base);
+        config.insert(QStringLiteral("pingUrl"), base + QStringLiteral("/api/ping"));
+        config.insert(QStringLiteral("sendUrl"), base + QStringLiteral("/api/send"));
+        config.insert(QStringLiteral("latestUrl"), base + QStringLiteral("/api/latest?raw=1"));
+        config.insert(QStringLiteral("token"), settings_.lanSyncToken);
+        QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(config).toJson(QJsonDocument::Indented)));
+        QToolTip::showText(QCursor::pos(), AppLocalization::get(QStringLiteral("SettingsLanSyncCopied")), this, rect(), 2000);
+    });
+    connect(resetTokenButton, &QPushButton::clicked, this, [this] {
+        settings_.lanSyncToken = LanSyncService::generateToken();
+        updateLanSyncUi();
+        persist();
+    });
     addTab(privacy, QStringLiteral("SettingsPrivacyNavigationContent"));
 
     auto *about = createPage();
@@ -705,8 +804,17 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     loadControls(settings_);
 
     for (auto *check : {startup_, administrator_, monitorText_, monitorImages_, monitorFiles_,
-                        normalizeUnicodeText_, restoreClipboardAfterPaste_, moveToTopAfterPaste_, interceptWinV_}) {
-        connect(check, &QAbstractButton::toggled, this, [this] { if (!loading_) persist(); });
+                        normalizeUnicodeText_, restoreClipboardAfterPaste_, moveToTopAfterPaste_,
+                        lanSyncEnabled_, interceptWinV_}) {
+        connect(check, &QAbstractButton::toggled, this, [this, check] {
+            if (loading_) return;
+            if (check == lanSyncEnabled_) {
+                if (lanSyncEnabled_->isChecked() && settings_.lanSyncToken.isEmpty())
+                    settings_.lanSyncToken = LanSyncService::generateToken();
+                updateLanSyncUi();
+            }
+            persist();
+        });
     }
     for (auto *combo : {theme_, language_, retention_, maximumEntries_}) {
         // 保留原生 ComboBox 键盘交互，弹层与选项各自只绘制一层 Fluent 风格表面。
@@ -918,7 +1026,9 @@ void SettingsDialog::loadControls(const AppSettings &settings) {
     moveToTopAfterPaste_->setChecked(settings.moveToTopAfterPaste);
     monitorImages_->setChecked(settings.monitorImages);
     monitorFiles_->setChecked(settings.monitorFiles);
+    lanSyncEnabled_->setChecked(settings.lanSyncEnabled);
     interceptWinV_->setChecked(settings.interceptWindowsClipboardShortcut);
+    updateLanSyncUi();
     theme_->setCurrentIndex(theme_->findData(settings.themeMode));
     language_->setCurrentIndex(language_->findData(settings.language));
     // 保留旧版本或手工配置的正数，避免无匹配选项时保存成零。
@@ -951,6 +1061,9 @@ void SettingsDialog::saveControls() {
     settings_.moveToTopAfterPaste = moveToTopAfterPaste_->isChecked();
     settings_.monitorImages = monitorImages_->isChecked();
     settings_.monitorFiles = monitorFiles_->isChecked();
+    settings_.lanSyncEnabled = lanSyncEnabled_->isChecked();
+    if (settings_.lanSyncEnabled && settings_.lanSyncToken.isEmpty())
+        settings_.lanSyncToken = LanSyncService::generateToken();
     settings_.interceptWindowsClipboardShortcut = interceptWinV_->isChecked();
     settings_.themeMode = theme_->currentData().toString();
     settings_.language = language_->currentData().toString();
@@ -979,6 +1092,46 @@ void SettingsDialog::persist(bool preserveSkippedVersion) {
         refreshLocalization();
     }
     emit settingsChanged(settings_);
+}
+
+void SettingsDialog::updateLanSyncUi() {
+    if (!lanSyncPanel_) return;
+    const bool enabled = lanSyncEnabled_ && lanSyncEnabled_->isChecked();
+    lanSyncPanel_->setVisible(enabled);
+    if (!enabled) return;
+    if (lanSyncIp_.isEmpty()) lanSyncIp_ = LanSyncService::preferredLanAddress();
+    if (lanSyncIp_.isEmpty()) {
+        lanSyncQr_->clear();
+        lanSyncUrl_->setText(AppLocalization::get(QStringLiteral("SettingsLanSyncUnavailable")));
+        return;
+    }
+    const QString base = QStringLiteral("http://%1:%2").arg(lanSyncIp_, QString::number(settings_.lanSyncPort));
+    const QString cacheKey = base + QLatin1Char('|') + settings_.lanSyncToken;
+    if (lanSyncCacheKey_ != cacheKey) {
+        lanSyncCacheKey_ = cacheKey;
+        const QString webPayload = base + QStringLiteral("/?token=") + settings_.lanSyncToken;
+        const QImage webQr = LanSyncService::renderQrCode(webPayload, 4, 2);
+        lanSyncWebPixmap_ = webQr.isNull()
+            ? QPixmap{} : QPixmap::fromImage(webQr.scaled(164, 164, Qt::KeepAspectRatio, Qt::FastTransformation));
+
+        QJsonObject pairing;
+        pairing.insert(QStringLiteral("host"), QSysInfo::machineHostName());
+        pairing.insert(QStringLiteral("endpoint"), base);
+        pairing.insert(QStringLiteral("token"), settings_.lanSyncToken);
+        const QByteArray payloadJson = QJsonDocument(pairing).toJson(QJsonDocument::Compact);
+        const QString shortcutsPayload = QStringLiteral("shortcuts://run-shortcut?name=PasteOrbitPair&input=text&text=")
+            + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(payloadJson)));
+        const QImage shortcutsQr = LanSyncService::renderQrCode(shortcutsPayload, 4, 2);
+        lanSyncShortcutsPixmap_ = shortcutsQr.isNull()
+            ? QPixmap{} : QPixmap::fromImage(shortcutsQr.scaled(164, 164, Qt::KeepAspectRatio, Qt::FastTransformation));
+    }
+    if (lanSyncShortcutsQrMode_) {
+        lanSyncQr_->setPixmap(lanSyncShortcutsPixmap_);
+        lanSyncUrl_->setText(QStringLiteral("PasteOrbitPair · %1").arg(base));
+    } else {
+        lanSyncQr_->setPixmap(lanSyncWebPixmap_);
+        lanSyncUrl_->setText(base);
+    }
 }
 
 void SettingsDialog::refreshLocalization() {

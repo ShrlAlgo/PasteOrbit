@@ -8,8 +8,10 @@ add_executable(PasteOrbitNative WIN32
     data/clipboard_content.cpp
     data/text_formats.cpp
     services/backup_service.cpp
+    services/lan_sync_service.cpp
     services/update_service.cpp
     ui/portable_icons.cpp
+    ui/qrcodegen.cpp
     ui/history_delegate.cpp
     ui/main_window.cpp
     ui/main_window_preview.cpp

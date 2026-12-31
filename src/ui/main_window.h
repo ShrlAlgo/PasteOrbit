@@ -30,6 +30,8 @@ using PanelBounds = QRect;
 #include <optional>
 #include <bitset>
 
+class LanSyncService;
+
 class HistoryDelegate;
 class HistoryModel;
 class QButtonGroup;
@@ -83,6 +85,7 @@ private:
     void buildTray();
     void applyTheme();
     void registerHotkey();
+    void updateLanSync();
     void unregisterHotkeys();
     void sequenceCopy();
     void sequencePaste();
@@ -236,4 +239,5 @@ private:
     QThreadPool writePool_;
     QColor pageColor_;
     QColor borderColor_;
+    LanSyncService *lanSync_ = nullptr;
 };

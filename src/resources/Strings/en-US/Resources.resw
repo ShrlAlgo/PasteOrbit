@@ -429,4 +429,16 @@
   <data name="FileFormat" xml:space="preserve"><value>File</value></data>
   <data name="MixedFilesFormat" xml:space="preserve"><value>Mixed files</value></data>
   <data name="ImageFormat" xml:space="preserve"><value>Image</value></data>
+  <data name="SettingsLanSyncSectionText" xml:space="preserve"><value>LAN &amp; iOS Sync</value></data>
+  <data name="SettingsLanSyncHeader" xml:space="preserve"><value>Enable LAN sync (Web &amp; Shortcuts)</value></data>
+  <data name="SettingsLanSyncDescription" xml:space="preserve"><value>Scan QR with iPhone on the same Wi-Fi to open the web page or connect iOS Shortcuts</value></data>
+  <data name="SettingsLanSyncScanHint" xml:space="preserve"><value>Scan with iPhone Camera to open the web sync page, or copy API details for Shortcuts</value></data>
+  <data name="SettingsLanSyncCopyUrl" xml:space="preserve"><value>Open web page</value></data>
+  <data name="SettingsLanSyncWebQr" xml:space="preserve"><value>Web QR</value></data>
+  <data name="SettingsLanSyncShortcutsQr" xml:space="preserve"><value>Shortcuts QR</value></data>
+  <data name="SettingsLanSyncCopyShortcuts" xml:space="preserve"><value>Copy Shortcuts config</value></data>
+  <data name="SettingsLanSyncResetToken" xml:space="preserve"><value>Reset token</value></data>
+  <data name="SettingsLanSyncCopied" xml:space="preserve"><value>Copied to clipboard</value></data>
+  <data name="SettingsLanSyncUnavailable" xml:space="preserve"><value>No available LAN IPv4 address found</value></data>
+  <data name="SettingsLanSyncStartFailed" xml:space="preserve"><value>Failed to start LAN sync server: {0}</value></data>
 </root>
