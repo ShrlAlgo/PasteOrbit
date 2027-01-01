@@ -48,6 +48,8 @@ private:
     void exportBackup();
     void restoreBackup();
     void updateLanSyncUi();
+    void syncLanSyncPeersUi();
+    void pairRemoteComputer();
     void refreshLocalization();
 
     AppSettings settings_;
@@ -66,6 +68,7 @@ private:
     QWidget *lanSyncPanel_ = nullptr;
     QLabel *lanSyncQr_ = nullptr;
     QLabel *lanSyncUrl_ = nullptr;
+    QWidget *lanSyncPeersBox_ = nullptr;
     bool lanSyncShortcutsQrMode_ = false;
     QString lanSyncIp_;
     QString lanSyncCacheKey_;

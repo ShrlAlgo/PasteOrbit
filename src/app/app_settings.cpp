@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
@@ -193,6 +194,17 @@ AppSettings AppSettings::load(const QString &path) {
     settings.lanSyncPort = json.value(QStringLiteral("LanSyncPort")).toInt(settings.lanSyncPort);
     if (settings.lanSyncPort < 1024 || settings.lanSyncPort > 65535) settings.lanSyncPort = AppSettings{}.lanSyncPort;
     settings.lanSyncToken = json.value(QStringLiteral("LanSyncToken")).toString().trimmed();
+    settings.lanSyncDeviceId = json.value(QStringLiteral("LanSyncDeviceId")).toString().trimmed();
+    for (const auto &value : json.value(QStringLiteral("LanSyncPeers")).toArray()) {
+        const auto obj = value.toObject();
+        LanSyncPeer peer;
+        peer.id = obj.value(QStringLiteral("Id")).toString().trimmed();
+        peer.name = obj.value(QStringLiteral("Name")).toString().trimmed();
+        peer.endpoint = obj.value(QStringLiteral("Endpoint")).toString().trimmed();
+        peer.token = obj.value(QStringLiteral("Token")).toString().trimmed();
+        if (!peer.id.isEmpty() && !peer.endpoint.isEmpty() && !peer.token.isEmpty())
+            settings.lanSyncPeers.append(peer);
+    }
     if (!json.contains(QStringLiteral("SequenceCopyShortcut")) && settings.shortcutConflicts(settings.sequenceCopyShortcut, QStringLiteral("SequenceCopyShortcut"))) settings.sequenceCopyShortcut.clear();
     if (!json.contains(QStringLiteral("SequencePasteShortcut")) && settings.shortcutConflicts(settings.sequencePasteShortcut, QStringLiteral("SequencePasteShortcut"))) settings.sequencePasteShortcut.clear();
     return settings;
@@ -233,6 +245,17 @@ bool AppSettings::save(const QString &path) const {
     json.insert(QStringLiteral("LanSyncEnabled"), lanSyncEnabled);
     json.insert(QStringLiteral("LanSyncPort"), lanSyncPort);
     json.insert(QStringLiteral("LanSyncToken"), lanSyncToken);
+    json.insert(QStringLiteral("LanSyncDeviceId"), lanSyncDeviceId);
+    QJsonArray peersArray;
+    for (const auto &peer : lanSyncPeers) {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("Id"), peer.id);
+        obj.insert(QStringLiteral("Name"), peer.name);
+        obj.insert(QStringLiteral("Endpoint"), peer.endpoint);
+        obj.insert(QStringLiteral("Token"), peer.token);
+        peersArray.append(obj);
+    }
+    json.insert(QStringLiteral("LanSyncPeers"), peersArray);
     QSaveFile file(path);
     const QByteArray bytes = QJsonDocument(json).toJson(QJsonDocument::Indented);
     return file.open(QIODevice::WriteOnly)

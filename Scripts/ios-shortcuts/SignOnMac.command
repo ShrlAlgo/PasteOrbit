@@ -10,14 +10,16 @@ if [[ ! -x /usr/bin/shortcuts || ! -x /usr/bin/plutil ]]; then
     exit 1
 fi
 
+tmp_dir="$(/usr/bin/mktemp -d -t PasteOrbit.XXXXXX)"
+trap '/bin/rm -rf "$tmp_dir"' EXIT
+
 for plist in "$base/PasteOrbitPair.plist" "$base/发到贴环.plist" "$base/从贴环拉取.plist"; do
     name="${plist:t:r}"
-    tmp="$(/usr/bin/mktemp -t PasteOrbit.XXXXXX)"
+    tmp="$tmp_dir/$name.shortcut"
     /usr/bin/plutil -lint "$plist"
     /usr/bin/plutil -convert binary1 -o "$tmp" "$plist"
     echo "正在签名：$name.shortcut ..."
     /usr/bin/shortcuts sign --mode anyone --input "$tmp" --output "$out/$name.shortcut"
-    /bin/rm -f "$tmp"
 done
 
 echo ""

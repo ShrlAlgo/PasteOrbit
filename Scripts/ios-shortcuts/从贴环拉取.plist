@@ -2,19 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>WFWorkflowName</key>
-	<string>从贴环拉取</string>
-	<key>WFWorkflowClientVersion</key>
-	<string>3036.0.4.2</string>
-	<key>WFWorkflowMinimumClientVersion</key>
-	<integer>900</integer>
-	<key>WFWorkflowMinimumClientVersionString</key>
-	<string>900</string>
-	<key>WFWorkflowIcon</key>
-	<dict>
-		<key>WFWorkflowIconStartColor</key>
-		<integer>463140863</integer>
-	</dict>
 	<key>WFWorkflowActions</key>
 	<array>
 		<dict>
@@ -438,6 +425,8 @@
 					<dict>
 						<key>string</key>
 						<string>endpoint</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -496,6 +485,8 @@
 					<dict>
 						<key>string</key>
 						<string>token</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -554,6 +545,8 @@
 					<dict>
 						<key>string</key>
 						<string>host</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -725,10 +718,10 @@
 		</dict>
 		<dict>
 			<key>WFWorkflowActionIdentifier</key>
-			<string>is.workflow.actions.url</string>
+			<string>is.workflow.actions.downloadurl</string>
 			<key>WFWorkflowActionParameters</key>
 			<dict>
-				<key>WFURLActionURL</key>
+				<key>WFURL</key>
 				<dict>
 					<key>WFSerializationType</key>
 					<string>WFTextTokenString</string>
@@ -755,33 +748,10 @@
 						</dict>
 					</dict>
 				</dict>
-				<key>UUID</key>
-				<string>51976291-35CB-5869-82FD-2F2CD33FF9A9</string>
-			</dict>
-		</dict>
-		<dict>
-			<key>WFWorkflowActionIdentifier</key>
-			<string>is.workflow.actions.downloadurl</string>
-			<key>WFWorkflowActionParameters</key>
-			<dict>
-				<key>WFInput</key>
-				<dict>
-					<key>WFSerializationType</key>
-					<string>WFTextTokenAttachment</string>
-					<key>Value</key>
-					<dict>
-						<key>Type</key>
-						<string>ActionOutput</string>
-						<key>OutputUUID</key>
-						<string>51976291-35CB-5869-82FD-2F2CD33FF9A9</string>
-						<key>OutputName</key>
-						<string>url</string>
-					</dict>
-				</dict>
 				<key>WFHTTPMethod</key>
 				<string>GET</string>
 				<key>UUID</key>
-				<string>E1B14D9D-737C-5F06-A52B-6C41BBAE6165</string>
+				<string>51976291-35CB-5869-82FD-2F2CD33FF9A9</string>
 			</dict>
 		</dict>
 		<dict>
@@ -790,7 +760,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>GroupingIdentifier</key>
-				<string>171EEB8A-9E86-52A8-9512-39413B19CA93</string>
+				<string>A99441E3-D766-5722-9176-8DD468C7C647</string>
 				<key>WFControlFlowMode</key>
 				<integer>0</integer>
 				<key>WFInput</key>
@@ -806,7 +776,7 @@
 							<key>Type</key>
 							<string>ActionOutput</string>
 							<key>OutputUUID</key>
-							<string>E1B14D9D-737C-5F06-A52B-6C41BBAE6165</string>
+							<string>51976291-35CB-5869-82FD-2F2CD33FF9A9</string>
 							<key>OutputName</key>
 							<string>downloadurl</string>
 						</dict>
@@ -815,7 +785,7 @@
 				<key>WFCondition</key>
 				<integer>101</integer>
 				<key>UUID</key>
-				<string>E8B07CD8-7EF9-5B46-9270-C18B1E48E776</string>
+				<string>E1B14D9D-737C-5F06-A52B-6C41BBAE6165</string>
 			</dict>
 		</dict>
 		<dict>
@@ -830,7 +800,7 @@
 				<key>WFAlertActionCancelButtonShown</key>
 				<false/>
 				<key>UUID</key>
-				<string>70DA4F58-7668-5511-B5E9-FE97CEB7FBCB</string>
+				<string>E8B07CD8-7EF9-5B46-9270-C18B1E48E776</string>
 			</dict>
 		</dict>
 		<dict>
@@ -839,7 +809,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>27DD6FD9-004B-52FB-AAE8-99593E0CBC87</string>
+				<string>70DA4F58-7668-5511-B5E9-FE97CEB7FBCB</string>
 			</dict>
 		</dict>
 		<dict>
@@ -848,11 +818,11 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>GroupingIdentifier</key>
-				<string>171EEB8A-9E86-52A8-9512-39413B19CA93</string>
+				<string>A99441E3-D766-5722-9176-8DD468C7C647</string>
 				<key>WFControlFlowMode</key>
 				<integer>2</integer>
 				<key>UUID</key>
-				<string>112297B6-42C7-55FE-A197-13FC9E65ECD6</string>
+				<string>27DD6FD9-004B-52FB-AAE8-99593E0CBC87</string>
 			</dict>
 		</dict>
 		<dict>
@@ -869,13 +839,13 @@
 						<key>Type</key>
 						<string>ActionOutput</string>
 						<key>OutputUUID</key>
-						<string>E1B14D9D-737C-5F06-A52B-6C41BBAE6165</string>
+						<string>51976291-35CB-5869-82FD-2F2CD33FF9A9</string>
 						<key>OutputName</key>
 						<string>downloadurl</string>
 					</dict>
 				</dict>
 				<key>UUID</key>
-				<string>E8E8AF5B-B461-5978-9AB3-D54494F1A622</string>
+				<string>112297B6-42C7-55FE-A197-13FC9E65ECD6</string>
 			</dict>
 		</dict>
 		<dict>
@@ -908,21 +878,47 @@
 				<key>WFNotificationActionSound</key>
 				<false/>
 				<key>UUID</key>
-				<string>C26B730D-0FE3-5378-B6F1-623267326EE0</string>
+				<string>E8E8AF5B-B461-5978-9AB3-D54494F1A622</string>
 			</dict>
 		</dict>
 	</array>
-	<key>WFWorkflowTypes</key>
-	<array>
-		<string>NCWidget</string>
-	</array>
+	<key>WFWorkflowClientVersion</key>
+	<string>3036.0.4.2</string>
+	<key>WFWorkflowHasOutputFallback</key>
+	<false/>
+	<key>WFWorkflowHasShortcutInputVariables</key>
+	<false/>
+	<key>WFWorkflowIcon</key>
+	<dict>
+		<key>WFWorkflowIconGlyphNumber</key>
+		<integer>59511</integer>
+		<key>WFWorkflowIconStartColor</key>
+		<integer>463140863</integer>
+	</dict>
+	<key>WFWorkflowImportQuestions</key>
+	<array/>
 	<key>WFWorkflowInputContentItemClasses</key>
 	<array>
 		<string>WFStringContentItem</string>
 		<string>WFURLContentItem</string>
 		<string>WFImageContentItem</string>
+		<string>WFPhotoMediaContentItem</string>
+		<string>WFPDFContentItem</string>
 		<string>WFGenericFileContentItem</string>
 		<string>WFRichTextContentItem</string>
+		<string>WFArticleContentItem</string>
+		<string>WFWebPageContentItem</string>
+		<string>WFAVAssetContentItem</string>
+	</array>
+	<key>WFWorkflowMinimumClientVersion</key>
+	<integer>900</integer>
+	<key>WFWorkflowMinimumClientVersionString</key>
+	<string>900</string>
+	<key>WFWorkflowOutputContentItemClasses</key>
+	<array/>
+	<key>WFWorkflowTypes</key>
+	<array>
+		<string>NCWidget</string>
 	</array>
 </dict>
 </plist>

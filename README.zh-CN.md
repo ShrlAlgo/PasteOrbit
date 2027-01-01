@@ -60,12 +60,17 @@ PasteOrbit 是一款基于 Qt Widgets 的桌面剪切板历史工具，提供 Wi
 
 ### 快捷指令方式（可选）
 
-适合想在系统共享表单或「轻点背面」一键触发同步的场景：
+适合在系统共享表单、桌面小组件或「轻点背面」一键收发，并支持按当前 Wi-Fi 自动切换多台电脑：
 
-- 点击设置页的「复制快捷指令配置」可获取 `endpoint`、`pingUrl`、`sendUrl`、`latestUrl` 与 `token`。
-- **发到电脑**：`获取剪贴板`（或共享输入）→ `获取 URL 内容`（`POST` 到 `sendUrl`，Header 添加 `Authorization: Bearer <token>`，请求体选文件）。
-- **从电脑拉取**：`获取 URL 内容`（`GET` 到 `latestUrl`，同上 Header）→ `拷贝至剪贴板`。
-- **多台电脑自动切换**：可在设置页切换「快捷指令配对码」（调用 `PasteOrbitPair`），配合「获取网络详细信息 → 网络名称」按当前 Wi-Fi 自动选择公司或家里电脑。
+1. **在 Mac 上签名模板**：仓库 `Scripts/ios-shortcuts/` 已内置 3 个模板（`PasteOrbitPair.plist`、`发到贴环.plist`、`从贴环拉取.plist`）。将该目录复制到 Mac，运行 `SignOnMac.command`（或在终端执行 `zsh SignOnMac.command`），会在 `signed/` 目录生成已签名的 3 个 `.shortcut` 文件。
+2. **导入到 iPhone**：将 `signed/` 里的 3 个 `.shortcut` 文件 AirDrop 到 iPhone。如果一次选中多个文件发送，iOS 会先存到「文件」App 的「下载」目录，打开「文件 → 下载」逐个点开并选择「**添加快捷指令**」（保持名称为 `PasteOrbitPair`、`发到贴环`、`从贴环拉取`）。
+3. **扫码配对电脑**：在电脑端「设置 → 隐私 → 局域网与 iOS 同步」切换到「**快捷指令配对码**」，用 iPhone 相机扫码并运行 `PasteOrbitPair`，会将当前 Wi-Fi 与该电脑的地址、密钥保存到 iCloud 云盘 `Shortcuts/PasteOrbit.json`。公司电脑和家里电脑分别在各自 Wi-Fi 下扫一次，之后会自动按 Wi-Fi 切换。
+4. **日常使用**：
+   - **发送照片/PDF/文件到电脑**：在「照片」「文件」或微信文档「用其他应用打开」中，通过系统共享菜单选择「**发到贴环**」。
+   - **发送文字/链接到电脑**：先复制内容（如微信聊天消息），再直接运行「**发到贴环**」（可将快捷指令放到桌面、控制中心或设置「辅助功能 → 触控 → 轻点背面」触发）。
+   - **从电脑拉取**：直接运行「**从贴环拉取**」，即可将电脑最新一条剪贴板记录写入 iPhone 剪贴板。
+
+> 如果没有 Mac 可用于签名，可直接使用网页方式，或点击设置页的「复制快捷指令配置」获取 `sendUrl`、`latestUrl` 与 `token`，在 iPhone「快捷指令」中手动创建「获取 URL 的内容」（`POST` 到 `sendUrl` 请求体选文件；`GET` `latestUrl` 后接「拷贝至剪贴板」，Header 添加 `Authorization: Bearer <token>`）。
 
 ## 系统要求
 

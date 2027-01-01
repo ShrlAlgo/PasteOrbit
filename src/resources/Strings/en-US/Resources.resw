@@ -441,4 +441,14 @@
   <data name="SettingsLanSyncCopied" xml:space="preserve"><value>Copied to clipboard</value></data>
   <data name="SettingsLanSyncUnavailable" xml:space="preserve"><value>No available LAN IPv4 address found</value></data>
   <data name="SettingsLanSyncStartFailed" xml:space="preserve"><value>Failed to start LAN sync server: {0}</value></data>
+  <data name="SettingsLanSyncCopyPairCode" xml:space="preserve"><value>Copy PC pair code</value></data>
+  <data name="SettingsLanSyncPairComputer" xml:space="preserve"><value>Pair a PC</value></data>
+  <data name="SettingsLanSyncPairedPeers" xml:space="preserve"><value>Paired computers (auto two-way sync)</value></data>
+  <data name="SettingsLanSyncRemovePeer" xml:space="preserve"><value>Remove</value></data>
+  <data name="SettingsLanSyncPairPrompt" xml:space="preserve"><value>Paste the pair code copied from the other computer:</value></data>
+  <data name="SettingsLanSyncPairInvalid" xml:space="preserve"><value>Invalid pair code. Use "Copy PC pair code" on the other computer.</value></data>
+  <data name="SettingsLanSyncPairSelf" xml:space="preserve"><value>Cannot pair this computer with itself.</value></data>
+  <data name="SettingsLanSyncPairFailed" xml:space="preserve"><value>Could not reach the remote computer: {0}</value></data>
+  <data name="SettingsLanSyncPairSuccess" xml:space="preserve"><value>Paired with "{0}". Clipboard changes will sync automatically on the same LAN.</value></data>
+  <data name="SettingsLanSyncPeerPairedNotice" xml:space="preserve"><value>LAN auto-sync paired with "{0}"</value></data>
 </root>

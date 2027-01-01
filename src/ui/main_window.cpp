@@ -671,6 +671,33 @@ MainWindow::MainWindow(QString dataDirectory, AppSettings settings)
         newHistoryAvailable_ = !isVisible();
         if (isVisible()) refreshHistory(hoverPreview_ != nullptr);
     });
+    connect(lanSync_, &LanSyncService::peerPaired, this, [this](const LanSyncPeer &peer) {
+        bool updated = false;
+        for (auto &existing : settings_.lanSyncPeers) {
+            if (existing.id == peer.id) {
+                existing = peer;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) settings_.lanSyncPeers.append(peer);
+        settings_.save(settingsPath_);
+        showStatus(AppLocalization::format(QStringLiteral("SettingsLanSyncPeerPairedNotice"), {peer.name}));
+    });
+    connect(lanSync_, &LanSyncService::peerEndpointUpdated, this,
+            [this](const QString &peerId, const QString &endpoint, const QString &name) {
+        bool changed = false;
+        for (auto &peer : settings_.lanSyncPeers) {
+            if (peer.id != peerId) continue;
+            if (peer.endpoint != endpoint || (!name.isEmpty() && peer.name != name)) {
+                peer.endpoint = endpoint;
+                if (!name.isEmpty()) peer.name = name;
+                changed = true;
+            }
+            break;
+        }
+        if (changed) settings_.save(settingsPath_);
+    });
     updateLanSync();
 }
 
@@ -1213,7 +1240,9 @@ void MainWindow::applySettings(const AppSettings &settings) {
     const bool winVChanged = settings_.interceptWindowsClipboardShortcut != settings.interceptWindowsClipboardShortcut;
     const bool lanSyncChanged = settings_.lanSyncEnabled != settings.lanSyncEnabled
         || settings_.lanSyncPort != settings.lanSyncPort
-        || settings_.lanSyncToken != settings.lanSyncToken;
+        || settings_.lanSyncToken != settings.lanSyncToken
+        || settings_.lanSyncDeviceId != settings.lanSyncDeviceId
+        || settings_.lanSyncPeers != settings.lanSyncPeers;
     const bool cleanupChanged = settings_.retentionDays != settings.retentionDays
         || settings_.maxHistoryEntries != settings.maxHistoryEntries;
     settings_ = settings;
@@ -1272,12 +1301,19 @@ void MainWindow::updateLanSync() {
         lanSync_->stop();
         return;
     }
+    bool needSave = false;
     if (settings_.lanSyncToken.isEmpty()) {
         settings_.lanSyncToken = LanSyncService::generateToken();
-        settings_.save(settingsPath_);
+        needSave = true;
     }
+    if (settings_.lanSyncDeviceId.isEmpty()) {
+        settings_.lanSyncDeviceId = LanSyncService::generateDeviceId();
+        needSave = true;
+    }
+    if (needSave) settings_.save(settingsPath_);
+    lanSync_->setPeers(settings_.lanSyncPeers);
     QString error;
-    if (!lanSync_->start(settings_.lanSyncPort, settings_.lanSyncToken, &error)) {
+    if (!lanSync_->start(settings_.lanSyncPort, settings_.lanSyncToken, settings_.lanSyncDeviceId, &error)) {
         showStatus(AppLocalization::format(QStringLiteral("SettingsLanSyncStartFailed"), {error}));
     }
 }
@@ -2740,13 +2776,21 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
     if (queued) sequenceCopyPending_ = false;
     const bool preserveQueue = queued || !sequenceQueue_.isEmpty();
     const auto saved = QSharedPointer<HistoryItem>::create();
+    struct PeerPushPayload {
+        int kind = -1;
+        QString text;
+        QByteArray imageBytes;
+        QStringList filePaths;
+    };
+    const auto pushPayload = QSharedPointer<PeerPushPayload>::create();
+    const bool shouldPushPeers = lanSync_ && lanSync_->isRunning() && !settings_.lanSyncPeers.isEmpty();
     const int sequenceGeneration = sequenceGeneration_;
     captureSaving_ = true;
     const bool normalizeUnicode = settings_.normalizeUnicodeText;
     const int retention = settings_.retentionDays;
     const int maximum = settings_.maxHistoryEntries;
     auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, sequence, queued, saved, sequenceGeneration] {
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, sequence, queued, saved, pushPayload, shouldPushPeers, sequenceGeneration] {
         const QString error = watcher->result();
         watcher->deleteLater();
         captureSaving_ = false;
@@ -2760,6 +2804,9 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
                 entry.kind = saved->kind;
                 sequenceQueue_.append(entry);
             }
+            if (shouldPushPeers && lanSync_ && pushPayload->kind >= 0) {
+                lanSync_->pushToPeers(pushPayload->kind, pushPayload->text, pushPayload->imageBytes, pushPayload->filePaths);
+            }
             // 预览复制也立即刷新历史，同时保留预览及选区。
             historyDirty_ = true;
             newHistoryAvailable_ = !isVisible();
@@ -2768,7 +2815,7 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
         if (clipboardSequence() != lastClipboardSequence_) scheduleCapture();
     });
     const QString path = databasePath_;
-    watcher->setFuture(QtConcurrent::run(&writePool_, [path, retention, maximum, normalizeUnicode, saved, preserveQueue, capture = std::move(capture),
+    watcher->setFuture(QtConcurrent::run(&writePool_, [path, retention, maximum, normalizeUnicode, saved, pushPayload, shouldPushPeers, preserveQueue, capture = std::move(capture),
                                                         fallback = std::move(fallbackImage)]() mutable {
         if (capture.kind == 0) {
             auto payload = QJsonDocument::fromJson(capture.content.mid(qstrlen(TextPayloadPrefix))).object();
@@ -2788,10 +2835,24 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
                 payload.insert(QStringLiteral("HtmlImages"), encoded);
             }
             capture.content = QByteArray(TextPayloadPrefix) + QJsonDocument(payload).toJson(QJsonDocument::Compact);
+            if (shouldPushPeers) {
+                pushPayload->kind = 0;
+                pushPayload->text = payload.value(QStringLiteral("Text")).toString();
+            }
         }
         if (capture.kind == 1) {
             prepareImageCapture(capture, fallback);
             encodeMixedImage(capture);
+            if (shouldPushPeers) {
+                pushPayload->kind = 1;
+                pushPayload->imageBytes = ClipboardContent::decodeImageContent(capture.content).bytes;
+            }
+        }
+        if (capture.kind == 2 && shouldPushPeers) {
+            pushPayload->kind = 2;
+            for (const auto &val : QJsonDocument::fromJson(capture.content).array()) {
+                if (val.isString()) pushPayload->filePaths.append(val.toString());
+            }
         }
         HistoryStore store(path);
         QString error = store.save(capture, saved.data());

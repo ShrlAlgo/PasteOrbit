@@ -16,16 +16,21 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeDatabase>
+#include <QNetworkAccessManager>
 #include <QNetworkAddressEntry>
 #include <QNetworkInterface>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStringDecoder>
 #include <QSysInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QUdpSocket>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
@@ -34,9 +39,13 @@
 
 namespace {
 constexpr qint64 MaxHeaderBytes = 8 * 1024;
-constexpr qint64 MaxBodyBytes = 32 * 1024 * 1024;
+constexpr qint64 MaxBodyBytes = 64 * 1024 * 1024;
+constexpr qint64 MaxPeerPushBytes = 20 * 1024 * 1024;
 constexpr int MaxConcurrentConnections = 8;
 constexpr int ConnectionIdleTimeoutMs = 30000;
+constexpr quint16 DiscoveryPort = 48765;
+constexpr int DiscoveryIntervalMs = 15000;
+constexpr char PairCodePrefix[] = "pasteorbit-pair:";
 
 bool constantTimeEquals(const QByteArray &a, const QByteArray &b) {
     if (a.size() != b.size() || a.isEmpty()) return false;
@@ -80,6 +89,70 @@ QString sanitizeFileName(QString name) {
         name = info.completeBaseName().left(96) + (ext.isEmpty() ? QString{} : QLatin1Char('.') + ext.left(16));
     }
     return name;
+}
+
+// 为 iOS/macOS 生成的 ZIP 补齐缺失的 UTF-8 标志位（bit 11），避免 Windows 资源管理器按 GBK 解码产生中文文件名乱码。
+void normalizeZipUtf8Flags(QByteArray &data) {
+    const qsizetype size = data.size();
+    if (size < 22 || !data.startsWith("PK\x03\x04")) return;
+    const auto readU16 = [&](qsizetype offset) -> quint16 {
+        return static_cast<quint16>(static_cast<unsigned char>(data[offset])
+            | (static_cast<quint16>(static_cast<unsigned char>(data[offset + 1])) << 8));
+    };
+    const auto readU32 = [&](qsizetype offset) -> quint32 {
+        return static_cast<quint32>(static_cast<unsigned char>(data[offset]))
+            | (static_cast<quint32>(static_cast<unsigned char>(data[offset + 1])) << 8)
+            | (static_cast<quint32>(static_cast<unsigned char>(data[offset + 2])) << 16)
+            | (static_cast<quint32>(static_cast<unsigned char>(data[offset + 3])) << 24);
+    };
+    const qsizetype minEocd = std::max<qsizetype>(0, size - 65557);
+    qsizetype eocd = -1;
+    for (qsizetype p = size - 22; p >= minEocd; --p) {
+        if (readU32(p) == 0x06054b50u) {
+            eocd = p;
+            break;
+        }
+    }
+    if (eocd < 0) return;
+    const qsizetype cdSize = static_cast<qsizetype>(readU32(eocd + 12));
+    const qsizetype cdOffset = static_cast<qsizetype>(readU32(eocd + 16));
+    if (cdOffset < 0 || cdSize <= 0 || cdOffset + cdSize > eocd) return;
+
+    const auto isStrictNonAsciiUtf8 = [](QByteArrayView view) {
+        bool hasNonAscii = false;
+        for (char c : view) {
+            if (static_cast<unsigned char>(c) >= 0x80) {
+                hasNonAscii = true;
+                break;
+            }
+        }
+        if (!hasNonAscii) return false;
+        QStringDecoder decoder(QStringDecoder::Utf8);
+        const QString decoded = decoder.decode(view);
+        return !decoder.hasError() && !decoded.isEmpty();
+    };
+
+    qsizetype pos = cdOffset;
+    const qsizetype cdEnd = cdOffset + cdSize;
+    while (pos + 46 <= cdEnd && readU32(pos) == 0x02014b50u) {
+        const quint16 flags = readU16(pos + 8);
+        const quint16 nameLen = readU16(pos + 28);
+        const quint16 extraLen = readU16(pos + 30);
+        const quint16 commentLen = readU16(pos + 32);
+        const qsizetype localOffset = static_cast<qsizetype>(readU32(pos + 42));
+        const qsizetype nextPos = pos + 46 + nameLen + extraLen + commentLen;
+        if (nextPos > cdEnd) break;
+        if ((flags & 0x0800u) == 0 && nameLen > 0) {
+            const QByteArrayView nameView(data.constData() + pos + 46, nameLen);
+            if (isStrictNonAsciiUtf8(nameView)) {
+                data[pos + 9] = static_cast<char>(static_cast<unsigned char>(data[pos + 9]) | 0x08u);
+                if (localOffset >= 0 && localOffset + 30 <= cdOffset && readU32(localOffset) == 0x04034b50u) {
+                    data[localOffset + 7] = static_cast<char>(static_cast<unsigned char>(data[localOffset + 7]) | 0x08u);
+                }
+            }
+        }
+        pos = nextPos;
+    }
 }
 
 void writeHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &statusText,
@@ -165,12 +238,18 @@ QList<MultipartPart> parseMultipart(const QByteArray &body, const QByteArray &bo
                 const QByteArray value = trimmed.mid(colon + 1).trimmed();
                 if (key == "content-disposition") {
                     static const QRegularExpression nameRe(QStringLiteral(R"RE(name="([^"]*)")RE"));
+                    static const QRegularExpression fileStarRe(QStringLiteral(R"RE(filename\*=(?:UTF-8''|utf-8'')([^;\r\n]+))RE"));
                     static const QRegularExpression fileRe(QStringLiteral(R"RE(filename="([^"]*)")RE"));
                     const QString text = QString::fromUtf8(value);
                     const auto nameMatch = nameRe.match(text);
                     if (nameMatch.hasMatch()) part.name = nameMatch.captured(1);
-                    const auto fileMatch = fileRe.match(text);
-                    if (fileMatch.hasMatch()) part.filename = fileMatch.captured(1);
+                    const auto starMatch = fileStarRe.match(text);
+                    if (starMatch.hasMatch()) {
+                        part.filename = QUrl::fromPercentEncoding(starMatch.captured(1).toUtf8());
+                    } else {
+                        const auto fileMatch = fileRe.match(text);
+                        if (fileMatch.hasMatch()) part.filename = fileMatch.captured(1);
+                    }
                 } else if (key == "content-type") {
                     part.contentType = value;
                 }
@@ -490,6 +569,84 @@ QString LanSyncService::generateToken() {
     return QString::fromLatin1(bytes.toHex());
 }
 
+QString LanSyncService::generateDeviceId() {
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QString LanSyncService::encodePairCode(const LanSyncPeer &peer) {
+    QJsonObject obj;
+    obj.insert(QStringLiteral("id"), peer.id);
+    obj.insert(QStringLiteral("name"), peer.name);
+    obj.insert(QStringLiteral("endpoint"), peer.endpoint);
+    obj.insert(QStringLiteral("token"), peer.token);
+    const QByteArray encoded = QJsonDocument(obj).toJson(QJsonDocument::Compact)
+        .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    return QLatin1String(PairCodePrefix) + QString::fromLatin1(encoded);
+}
+
+std::optional<LanSyncPeer> LanSyncService::decodePairCode(const QString &code) {
+    const QString trimmed = code.trimmed();
+    QByteArray jsonBytes;
+    if (trimmed.startsWith(QLatin1String(PairCodePrefix), Qt::CaseInsensitive)) {
+        const QByteArray encoded = trimmed.mid(static_cast<qsizetype>(std::strlen(PairCodePrefix))).trimmed().toLatin1();
+        jsonBytes = QByteArray::fromBase64(encoded, QByteArray::Base64UrlEncoding);
+    } else if (trimmed.startsWith(QLatin1Char('{'))) {
+        jsonBytes = trimmed.toUtf8();
+    } else {
+        return std::nullopt;
+    }
+    const auto doc = QJsonDocument::fromJson(jsonBytes);
+    if (!doc.isObject()) return std::nullopt;
+    const auto obj = doc.object();
+    LanSyncPeer peer;
+    peer.id = obj.value(QStringLiteral("id")).toString().trimmed();
+    peer.name = obj.value(QStringLiteral("name")).toString().trimmed();
+    if (peer.name.isEmpty()) peer.name = obj.value(QStringLiteral("host")).toString().trimmed();
+    peer.endpoint = obj.value(QStringLiteral("endpoint")).toString().trimmed();
+    while (peer.endpoint.endsWith(QLatin1Char('/'))) peer.endpoint.chop(1);
+    peer.token = obj.value(QStringLiteral("token")).toString().trimmed();
+    const QUrl url(peer.endpoint);
+    if (peer.id.isEmpty() || peer.token.isEmpty() || !url.isValid() || url.scheme() != QStringLiteral("http")
+        || url.host().isEmpty()) {
+        return std::nullopt;
+    }
+    if (peer.name.isEmpty()) peer.name = url.host();
+    return peer;
+}
+
+void LanSyncService::requestPairWithRemote(const LanSyncPeer &remote, const LanSyncPeer &self, QObject *context,
+                                           std::function<void(bool, const LanSyncPeer &, const QString &)> callback) {
+    auto *nam = new QNetworkAccessManager(context);
+    QNetworkRequest req(QUrl(remote.endpoint + QStringLiteral("/api/pair")));
+    req.setTransferTimeout(5000);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setRawHeader("Authorization", "Bearer " + remote.token.toUtf8());
+    QJsonObject payload;
+    payload.insert(QStringLiteral("id"), self.id);
+    payload.insert(QStringLiteral("name"), self.name);
+    payload.insert(QStringLiteral("endpoint"), self.endpoint);
+    payload.insert(QStringLiteral("token"), self.token);
+    auto *reply = nam->post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    QObject::connect(reply, &QNetworkReply::finished, context, [nam, reply, remote, callback = std::move(callback)] {
+        const QByteArray data = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString netErr = reply->errorString();
+        reply->deleteLater();
+        nam->deleteLater();
+        if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
+            callback(false, {}, netErr.isEmpty() ? QStringLiteral("HTTP %1").arg(status) : netErr);
+            return;
+        }
+        LanSyncPeer resolved = remote;
+        const auto obj = QJsonDocument::fromJson(data).object();
+        const QString remoteId = obj.value(QStringLiteral("id")).toString().trimmed();
+        const QString remoteName = obj.value(QStringLiteral("name")).toString().trimmed();
+        if (!remoteId.isEmpty()) resolved.id = remoteId;
+        if (!remoteName.isEmpty()) resolved.name = remoteName;
+        callback(true, resolved, {});
+    });
+}
+
 QString LanSyncService::preferredLanAddress() {
     QString fallback;
     for (const auto &iface : QNetworkInterface::allInterfaces()) {
@@ -541,10 +698,12 @@ QImage LanSyncService::renderQrCode(const QString &text, int scale, int quietZon
     }
 }
 
-bool LanSyncService::start(int preferredPort, const QString &token, QString *error) {
+bool LanSyncService::start(int preferredPort, const QString &token, const QString &deviceId, QString *error) {
     stop();
     token_ = token.trimmed();
     if (token_.isEmpty()) token_ = generateToken();
+    deviceId_ = deviceId.trimmed();
+    if (deviceId_.isEmpty()) deviceId_ = generateDeviceId();
     server_ = new QTcpServer(this);
     connect(server_, &QTcpServer::newConnection, this, &LanSyncService::handleNewConnection);
     const quint16 requested = (preferredPort >= 1024 && preferredPort <= 65535)
@@ -555,15 +714,170 @@ bool LanSyncService::start(int preferredPort, const QString &token, QString *err
         stop();
         return false;
     }
+    startDiscovery();
     return true;
 }
 
 void LanSyncService::stop() {
+    stopDiscovery();
     if (!server_) return;
     server_->close();
     server_->deleteLater();
     server_ = nullptr;
     activeConnections_ = 0;
+}
+
+QString LanSyncService::deviceId() const {
+    return deviceId_;
+}
+
+void LanSyncService::setPeers(const QList<LanSyncPeer> &peers) {
+    peers_ = peers;
+    if (isRunning()) sendDiscoveryBeacon();
+}
+
+QList<LanSyncPeer> LanSyncService::peers() const {
+    return peers_;
+}
+
+void LanSyncService::startDiscovery() {
+    stopDiscovery();
+    discoverySocket_ = new QUdpSocket(this);
+    if (discoverySocket_->bind(QHostAddress::AnyIPv4, DiscoveryPort,
+                               QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+        connect(discoverySocket_, &QUdpSocket::readyRead, this, &LanSyncService::handleDiscoveryDatagrams);
+    }
+    discoveryTimer_ = new QTimer(this);
+    discoveryTimer_->setInterval(DiscoveryIntervalMs);
+    connect(discoveryTimer_, &QTimer::timeout, this, &LanSyncService::sendDiscoveryBeacon);
+    discoveryTimer_->start();
+    sendDiscoveryBeacon();
+}
+
+void LanSyncService::stopDiscovery() {
+    if (discoveryTimer_) {
+        discoveryTimer_->stop();
+        discoveryTimer_->deleteLater();
+        discoveryTimer_ = nullptr;
+    }
+    if (discoverySocket_) {
+        discoverySocket_->close();
+        discoverySocket_->deleteLater();
+        discoverySocket_ = nullptr;
+    }
+}
+
+void LanSyncService::sendDiscoveryBeacon() {
+    if (!isRunning() || !discoverySocket_ || deviceId_.isEmpty()) return;
+    QJsonObject beacon;
+    beacon.insert(QStringLiteral("app"), QStringLiteral("PasteOrbit"));
+    beacon.insert(QStringLiteral("id"), deviceId_);
+    beacon.insert(QStringLiteral("name"), QSysInfo::machineHostName());
+    beacon.insert(QStringLiteral("port"), port());
+    const QByteArray payload = QJsonDocument(beacon).toJson(QJsonDocument::Compact);
+
+    // 仅向本机私有局域网 IPv4 子网广播，不携带密钥或剪贴板数据。
+    bool sent = false;
+    for (const auto &iface : QNetworkInterface::allInterfaces()) {
+        if (!iface.flags().testFlag(QNetworkInterface::IsUp)
+            || !iface.flags().testFlag(QNetworkInterface::IsRunning)
+            || iface.flags().testFlag(QNetworkInterface::IsLoopBack)
+            || !iface.flags().testFlag(QNetworkInterface::CanBroadcast)) {
+            continue;
+        }
+        for (const auto &entry : iface.addressEntries()) {
+            const QHostAddress ip = entry.ip();
+            const QHostAddress bcast = entry.broadcast();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol || !isPrivateLanPeer(ip) || bcast.isNull())
+                continue;
+            discoverySocket_->writeDatagram(payload, bcast, DiscoveryPort);
+            sent = true;
+        }
+    }
+    if (!sent) discoverySocket_->writeDatagram(payload, QHostAddress::Broadcast, DiscoveryPort);
+}
+
+void LanSyncService::handleDiscoveryDatagrams() {
+    if (!discoverySocket_) return;
+    while (discoverySocket_->hasPendingDatagrams()) {
+        QByteArray datagram;
+        datagram.resize(static_cast<qsizetype>(discoverySocket_->pendingDatagramSize()));
+        QHostAddress sender;
+        quint16 senderPort = 0;
+        discoverySocket_->readDatagram(datagram.data(), datagram.size(), &sender, &senderPort);
+        if (!isPrivateLanPeer(sender)) continue;
+        const auto doc = QJsonDocument::fromJson(datagram);
+        if (!doc.isObject()) continue;
+        const auto obj = doc.object();
+        if (obj.value(QStringLiteral("app")).toString() != QStringLiteral("PasteOrbit")) continue;
+        const QString remoteId = obj.value(QStringLiteral("id")).toString().trimmed();
+        const int remotePort = obj.value(QStringLiteral("port")).toInt();
+        const QString remoteName = obj.value(QStringLiteral("name")).toString().trimmed();
+        if (remoteId.isEmpty() || remoteId == deviceId_ || remotePort < 1024 || remotePort > 65535) continue;
+
+        bool ok = false;
+        const QString senderIp = QHostAddress(sender.toIPv4Address(&ok)).toString();
+        if (!ok || senderIp.isEmpty()) continue;
+        const QString newEndpoint = QStringLiteral("http://%1:%2").arg(senderIp, QString::number(remotePort));
+        for (auto &peer : peers_) {
+            if (peer.id != remoteId) continue;
+            const QString updatedName = remoteName.isEmpty() ? peer.name : remoteName;
+            if (peer.endpoint != newEndpoint || peer.name != updatedName) {
+                peer.endpoint = newEndpoint;
+                peer.name = updatedName;
+                emit peerEndpointUpdated(peer.id, peer.endpoint, peer.name);
+            }
+            break;
+        }
+    }
+}
+
+void LanSyncService::pushToPeers(int kind, const QString &text, const QByteArray &imageBytes,
+                                 const QStringList &filePaths) {
+    if (!isRunning() || peers_.isEmpty()) return;
+    QByteArray body;
+    QByteArray contentType;
+    QByteArray encodedFileName;
+    if (kind == 0) {
+        if (text.isEmpty()) return;
+        body = text.toUtf8();
+        if (body.size() > MaxPeerPushBytes) return;
+        contentType = "text/plain; charset=utf-8";
+    } else if (kind == 1) {
+        if (imageBytes.isEmpty() || imageBytes.size() > MaxPeerPushBytes) return;
+        body = imageBytes;
+        const QByteArray mime = QMimeDatabase().mimeTypeForData(body).name().toUtf8();
+        contentType = mime.startsWith("image/") ? mime : QByteArray("image/png");
+    } else if (kind == 2) {
+        // 仅自动推送单个且不超过 20 MB 的文件，避免复制大文件夹时占满局域网带宽。
+        if (filePaths.size() != 1) return;
+        QFile file(filePaths.first());
+        const QFileInfo info(file);
+        if (!info.isFile() || info.size() <= 0 || info.size() > MaxPeerPushBytes || !file.open(QIODevice::ReadOnly))
+            return;
+        body = file.readAll();
+        const QByteArray mime = QMimeDatabase().mimeTypeForFile(info).name().toUtf8();
+        contentType = mime.isEmpty() ? QByteArray("application/octet-stream") : mime;
+        encodedFileName = QUrl::toPercentEncoding(sanitizeFileName(info.fileName()));
+    } else {
+        return;
+    }
+
+    if (!network_) network_ = new QNetworkAccessManager(this);
+    const QByteArray selfId = deviceId_.toUtf8();
+    const QByteArray selfName = QUrl::toPercentEncoding(QSysInfo::machineHostName());
+    for (const auto &peer : peers_) {
+        if (peer.id == deviceId_ || peer.endpoint.isEmpty() || peer.token.isEmpty()) continue;
+        QNetworkRequest req(QUrl(peer.endpoint + QStringLiteral("/api/send")));
+        req.setTransferTimeout(5000);
+        req.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromLatin1(contentType));
+        req.setRawHeader("Authorization", "Bearer " + peer.token.toUtf8());
+        if (!selfId.isEmpty()) req.setRawHeader("X-Peer-Id", selfId);
+        if (!selfName.isEmpty()) req.setRawHeader("X-Peer-Name", selfName);
+        if (!encodedFileName.isEmpty()) req.setRawHeader("X-File-Name", encodedFileName);
+        auto *reply = network_->post(req, body);
+        connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    }
 }
 
 bool LanSyncService::isRunning() const {
@@ -822,14 +1136,30 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
         }
         QJsonArray files;
         QStringList names;
+        QStringList paths;
         for (const auto &val : QJsonDocument::fromJson(content).array()) {
             if (val.isString()) {
-                const QString name = QFileInfo(val.toString()).fileName();
+                const QString filePath = val.toString();
+                paths.append(filePath);
+                const QString name = QFileInfo(filePath).fileName();
                 files.append(name);
                 names.append(name);
             }
         }
         if (rawMode) {
+            if (paths.size() == 1) {
+                QFile file(paths.first());
+                if (file.exists() && file.size() <= MaxBodyBytes && file.open(QIODevice::ReadOnly)) {
+                    const QString fileName = sanitizeFileName(QFileInfo(file).fileName());
+                    const QByteArray mime = QMimeDatabase().mimeTypeForFile(file.fileName()).name().toUtf8();
+                    const QByteArray extra = "Content-Disposition: attachment; filename*=UTF-8''"
+                        + QUrl::toPercentEncoding(fileName) + "\r\n";
+                    writeHttpResponse(socket, 200, "OK",
+                                      mime.isEmpty() ? QByteArray("application/octet-stream") : mime,
+                                      file.readAll(), extra);
+                    return;
+                }
+            }
             writeHttpResponse(socket, 200, "OK", "text/plain; charset=utf-8", names.join(QLatin1Char('\n')).toUtf8());
         } else {
             writeJson(socket, 200, "OK", {
@@ -900,9 +1230,60 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
         }
     }
 
+    if (method == "POST" && path == QStringLiteral("/api/pair")) {
+        const auto doc = QJsonDocument::fromJson(body);
+        if (!doc.isObject()) {
+            writeJson(socket, 400, "Bad Request", {{QStringLiteral("error"), QStringLiteral("invalid_json")}});
+            return;
+        }
+        const auto obj = doc.object();
+        LanSyncPeer incoming;
+        incoming.id = obj.value(QStringLiteral("id")).toString().trimmed();
+        incoming.name = obj.value(QStringLiteral("name")).toString().trimmed();
+        incoming.endpoint = obj.value(QStringLiteral("endpoint")).toString().trimmed();
+        while (incoming.endpoint.endsWith(QLatin1Char('/'))) incoming.endpoint.chop(1);
+        incoming.token = obj.value(QStringLiteral("token")).toString().trimmed();
+        if (incoming.id.isEmpty() || incoming.id == deviceId_ || incoming.token.isEmpty()) {
+            writeJson(socket, 400, "Bad Request", {{QStringLiteral("error"), QStringLiteral("invalid_peer")}});
+            return;
+        }
+        // 若对端未填有效局域网地址，用当前 TCP 来源 IP 补全。
+        const QUrl epUrl(incoming.endpoint);
+        if (!epUrl.isValid() || epUrl.host().isEmpty()) {
+            bool ok = false;
+            const QString ip = QHostAddress(socket->peerAddress().toIPv4Address(&ok)).toString();
+            if (!ok || ip.isEmpty()) {
+                writeJson(socket, 400, "Bad Request", {{QStringLiteral("error"), QStringLiteral("invalid_endpoint")}});
+                return;
+            }
+            incoming.endpoint = QStringLiteral("http://%1:%2").arg(ip, QString::number(48764));
+        }
+        if (incoming.name.isEmpty()) incoming.name = QUrl(incoming.endpoint).host();
+        bool updated = false;
+        for (auto &existing : peers_) {
+            if (existing.id == incoming.id) {
+                existing = incoming;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) peers_.append(incoming);
+        emit peerPaired(incoming);
+        writeJson(socket, 200, "OK", {
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("id"), deviceId_},
+            {QStringLiteral("name"), QSysInfo::machineHostName()},
+            {QStringLiteral("endpoint"), baseUrl()},
+        });
+        return;
+    }
+
     if (method == "POST" && path == QStringLiteral("/api/send")) {
         const QByteArray contentType = headers.value("content-type");
         const QByteArray lowerType = contentType.toLower();
+        const QString peerName = QUrl::fromPercentEncoding(headers.value("x-peer-name")).trimmed();
+        const QString sourceApp = peerName.isEmpty()
+            ? QStringLiteral("iPhone / LAN") : QStringLiteral("%1 (LAN)").arg(peerName);
         int savedCount = 0;
 
         if (lowerType.startsWith("multipart/form-data")) {
@@ -920,9 +1301,10 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
             for (const auto &part : parts) {
                 if (!part.filename.isEmpty()) {
                     fileParts.append(part);
-                } else if (part.name == QStringLiteral("text")) {
-                    const QString text = QString::fromUtf8(part.data);
-                    if (!text.isEmpty() && saveTextItem(text)) ++savedCount;
+                } else if (part.name == QStringLiteral("text") || part.name == QStringLiteral("file")) {
+                    QString text = QString::fromUtf8(part.data);
+                    if (text.startsWith(QChar(0xFEFF))) text.remove(0, 1);
+                    if (!text.isEmpty() && saveTextItem(text, sourceApp)) ++savedCount;
                 }
             }
             const QString detectedMime = fileParts.size() == 1
@@ -930,7 +1312,7 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
             const bool singleImage = fileParts.size() == 1
                 && (fileParts.first().contentType.toLower().startsWith("image/")
                     || detectedMime.startsWith(QStringLiteral("image/")));
-            if (singleImage && saveImageItem(fileParts.first().data, detectedMime)) {
+            if (singleImage && saveImageItem(fileParts.first().data, detectedMime, sourceApp)) {
                 ++savedCount;
             } else if (!fileParts.isEmpty()) {
                 const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
@@ -945,33 +1327,83 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
                         if (QFileInfo::exists(fullPath))
                             fullPath = QDir(dirPath).filePath(QString::number(i + 1) + QLatin1Char('_') + baseName);
                         QFile out(fullPath);
-                        if (out.open(QIODevice::WriteOnly) && out.write(fileParts.at(i).data) == fileParts.at(i).data.size())
+                        QByteArray fileData = fileParts.at(i).data;
+                        if (fullPath.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
+                            normalizeZipUtf8Flags(fileData);
+                        if (out.open(QIODevice::WriteOnly) && out.write(fileData) == fileData.size())
                             savedPaths.append(fullPath);
                     }
-                    if (!savedPaths.isEmpty() && saveFilesItem(savedPaths)) ++savedCount;
+                    if (!savedPaths.isEmpty() && saveFilesItem(savedPaths, sourceApp)) ++savedCount;
                 }
             }
-        } else if (lowerType.startsWith("application/json")) {
-            const auto obj = QJsonDocument::fromJson(body).object();
-            const QString text = obj.value(QStringLiteral("text")).toString();
-            if (!text.isEmpty() && saveTextItem(text)) ++savedCount;
-        } else if (lowerType.startsWith("image/")) {
-            if (saveImageItem(body, QString::fromLatin1(contentType.split(';').first().trimmed()))) ++savedCount;
-        } else if (headers.contains("x-file-name")) {
-            const QString rawName = QUrl::fromPercentEncoding(headers.value("x-file-name"));
-            const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                + QStringLiteral("/PasteOrbit/LanSync/")
-                + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"))
-                + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
-            if (QDir().mkpath(dirPath)) {
-                const QString fullPath = QDir(dirPath).filePath(sanitizeFileName(rawName));
-                QFile out(fullPath);
-                if (out.open(QIODevice::WriteOnly) && out.write(body) == body.size() && saveFilesItem({fullPath}))
-                    ++savedCount;
-            }
         } else {
-            const QString text = QString::fromUtf8(body);
-            if (!text.isEmpty() && saveTextItem(text)) ++savedCount;
+            const QByteArray baseMime = lowerType.split(';').first().trimmed();
+            // 仅当未指定文件名且 JSON 对象明确包含 text 字段时按文本接口处理；普通 .json 文件走文件保存。
+            if (baseMime == "application/json" && !headers.contains("x-file-name")) {
+                const auto doc = QJsonDocument::fromJson(body);
+                if (doc.isObject() && doc.object().value(QStringLiteral("text")).isString()) {
+                    const QString text = doc.object().value(QStringLiteral("text")).toString();
+                    if (!text.isEmpty() && saveTextItem(text, sourceApp)) ++savedCount;
+                }
+            }
+
+            if (savedCount == 0) {
+                const QMimeDatabase mimeDb;
+                const auto dataMime = mimeDb.mimeTypeForData(body);
+                const auto headerMime = baseMime.isEmpty() ? QMimeType{} : mimeDb.mimeTypeForName(QString::fromLatin1(baseMime));
+                const bool isImage = baseMime.startsWith("image/")
+                    || dataMime.name().startsWith(QStringLiteral("image/"));
+                const bool isFileLikeText = baseMime == "text/rtf" || baseMime == "text/csv"
+                    || baseMime == "text/xml" || baseMime == "text/vcard" || baseMime == "text/calendar";
+                const bool isPlainTextMime = baseMime.isEmpty()
+                    || (baseMime.startsWith("text/") && !isFileLikeText)
+                    || baseMime == "application/x-www-form-urlencoded";
+                const bool isBinaryData = body.contains('\0')
+                    || (!dataMime.isDefault() && !dataMime.inherits(QStringLiteral("text/plain"))
+                        && !dataMime.name().startsWith(QStringLiteral("text/")));
+                const bool isFilePayload = headers.contains("x-file-name") || !isPlainTextMime || isBinaryData;
+
+                // 图片优先按图片入库；若平台 Qt 无法解码（如 HEIC/WebP/RAW），自动降级保存为文件避免丢失。
+                if (isImage) {
+                    const QString imgMime = baseMime.startsWith("image/")
+                        ? QString::fromLatin1(baseMime) : dataMime.name();
+                    if (saveImageItem(body, imgMime, sourceApp)) ++savedCount;
+                }
+                if (savedCount == 0 && (isImage || isFilePayload) && !body.isEmpty()) {
+                    QString rawName = QUrl::fromPercentEncoding(headers.value("x-file-name")).trimmed();
+                    if (rawName.isEmpty()) {
+                        const QString disp = QString::fromUtf8(headers.value("content-disposition"));
+                        const auto mStar = QRegularExpression(QStringLiteral(R"RE(filename\*=(?:UTF-8''|utf-8'')([^;\r\n]+))RE")).match(disp);
+                        const auto mPlain = QRegularExpression(QStringLiteral(R"RE(filename="([^"]+)")RE")).match(disp);
+                        if (mStar.hasMatch()) rawName = QUrl::fromPercentEncoding(mStar.captured(1).toUtf8());
+                        else if (mPlain.hasMatch()) rawName = mPlain.captured(1);
+                    }
+                    if (rawName.isEmpty()) {
+                        QString ext = headerMime.isValid() ? headerMime.preferredSuffix() : QString{};
+                        if (ext.isEmpty()) ext = dataMime.preferredSuffix();
+                        if (ext.isEmpty()) ext = QStringLiteral("bin");
+                        rawName = QStringLiteral("PasteOrbit_%1.%2")
+                            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")), ext);
+                    }
+                    const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                        + QStringLiteral("/PasteOrbit/LanSync/")
+                        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"))
+                        + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+                    if (QDir().mkpath(dirPath)) {
+                        const QString fullPath = QDir(dirPath).filePath(sanitizeFileName(rawName));
+                        QByteArray fileData = body;
+                        if (fullPath.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
+                            normalizeZipUtf8Flags(fileData);
+                        QFile out(fullPath);
+                        if (out.open(QIODevice::WriteOnly) && out.write(fileData) == fileData.size() && saveFilesItem({fullPath}, sourceApp))
+                            ++savedCount;
+                    }
+                } else if (savedCount == 0) {
+                    QString text = QString::fromUtf8(body);
+                    if (text.startsWith(QChar(0xFEFF))) text.remove(0, 1);
+                    if (!text.isEmpty() && saveTextItem(text, sourceApp)) ++savedCount;
+                }
+            }
         }
 
         if (savedCount > 0) {
@@ -986,20 +1418,20 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
     writeJson(socket, 404, "Not Found", {{QStringLiteral("error"), QStringLiteral("not_found")}});
 }
 
-bool LanSyncService::saveTextItem(const QString &text) {
+bool LanSyncService::saveTextItem(const QString &text, const QString &source) {
     if (text.isEmpty()) return false;
     ClipboardCapture capture;
     capture.kind = 0;
     capture.text = text;
     capture.searchText = text;
     capture.content = text.toUtf8();
-    capture.sourceApplication = QStringLiteral("iPhone / LAN");
+    capture.sourceApplication = source.isEmpty() ? QStringLiteral("iPhone / LAN") : source;
     if (!HistoryStore(databasePath_).save(capture).isEmpty()) return false;
     emit clipboardReceived(0, text, {}, {});
     return true;
 }
 
-bool LanSyncService::saveImageItem(const QByteArray &bytes, const QString &) {
+bool LanSyncService::saveImageItem(const QByteArray &bytes, const QString &, const QString &source) {
     if (bytes.isEmpty()) return false;
     QImage image;
     if (!image.loadFromData(bytes)) return false;
@@ -1021,13 +1453,13 @@ bool LanSyncService::saveImageItem(const QByteArray &bytes, const QString &) {
     capture.searchText = QStringLiteral("%1 x %2").arg(image.width()).arg(image.height());
     capture.content = encoded;
     capture.thumbnail = thumbnail;
-    capture.sourceApplication = QStringLiteral("iPhone / LAN");
+    capture.sourceApplication = source.isEmpty() ? QStringLiteral("iPhone / LAN") : source;
     if (!HistoryStore(databasePath_).save(capture).isEmpty()) return false;
     emit clipboardReceived(1, {}, image, {});
     return true;
 }
 
-bool LanSyncService::saveFilesItem(const QStringList &paths) {
+bool LanSyncService::saveFilesItem(const QStringList &paths, const QString &source) {
     if (paths.isEmpty()) return false;
     QJsonArray array;
     QStringList names;
@@ -1039,7 +1471,7 @@ bool LanSyncService::saveFilesItem(const QStringList &paths) {
     capture.kind = 2;
     capture.content = QJsonDocument(array).toJson(QJsonDocument::Compact);
     capture.searchText = names.join(QLatin1Char('\n'));
-    capture.sourceApplication = QStringLiteral("iPhone / LAN");
+    capture.sourceApplication = source.isEmpty() ? QStringLiteral("iPhone / LAN") : source;
     if (!HistoryStore(databasePath_).save(capture).isEmpty()) return false;
     emit clipboardReceived(2, {}, {}, paths);
     return true;

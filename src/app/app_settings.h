@@ -1,6 +1,18 @@
 #pragma once
 
+#include <QList>
 #include <QString>
+
+struct LanSyncPeer {
+    QString id;
+    QString name;
+    QString endpoint;
+    QString token;
+
+    bool operator==(const LanSyncPeer &other) const {
+        return id == other.id && name == other.name && endpoint == other.endpoint && token == other.token;
+    }
+};
 
 struct AppSettings {
     QString language;
@@ -42,6 +54,8 @@ struct AppSettings {
     bool lanSyncEnabled = false;
     int lanSyncPort = 48764;
     QString lanSyncToken;
+    QString lanSyncDeviceId;
+    QList<LanSyncPeer> lanSyncPeers;
 
     static AppSettings load(const QString &path);
     static QString normalizedShortcut(QString value);

@@ -59,12 +59,17 @@ If Windows Defender Firewall blocks access from your phone, allow `PasteOrbit.ex
 
 ### iOS Shortcuts (optional)
 
-For Share Sheet or Back Tap triggers:
+Useful for triggering sync from the iOS Share Sheet, Home Screen, Control Center, or Back Tap, with automatic Wi-Fi-based switching across multiple PCs:
 
-- Use **Copy Shortcuts config** in Settings to copy `endpoint`, `pingUrl`, `sendUrl`, `latestUrl`, and `token`.
-- **Send to PC**: `Get Clipboard` (or Shortcut Input) → `Get Contents of URL` (`POST` to `sendUrl`, header `Authorization: Bearer <token>`, request body set to File).
-- **Pull from PC**: `Get Contents of URL` (`GET` `latestUrl` with the same header) → `Copy to Clipboard`.
-- **Multi-PC switching**: Switch to **Shortcuts QR** (`PasteOrbitPair`) or match the current Wi-Fi SSID via `Get Network Details` to route automatically between work and home PCs.
+1. **Sign the templates on a Mac**: Copy `Scripts/ios-shortcuts/` (containing `PasteOrbitPair.plist`, `发到贴环.plist`, `从贴环拉取.plist`, and `SignOnMac.command`) to a Mac and run `SignOnMac.command` (or `zsh SignOnMac.command` in Terminal) to generate the 3 signed `.shortcut` files under `signed/`.
+2. **Import to iPhone**: AirDrop the 3 `.shortcut` files from `signed/` to your iPhone. When multiple files are AirDropped together, iOS saves them to the **Files** app under **Downloads**—open each file there and tap **Add Shortcut** (keep `PasteOrbitPair` named exactly `PasteOrbitPair`).
+3. **Pair each PC**: Switch to **Shortcuts QR** in **Settings → Privacy → LAN & iOS Sync**, scan it with the iPhone Camera, and run `PasteOrbitPair`. It saves the current Wi-Fi SSID mapping to `Shortcuts/PasteOrbit.json` in iCloud Drive. Scan once on each PC (e.g., work and home) to switch targets automatically by Wi-Fi.
+4. **Daily use**:
+   - **Send photos, PDFs, or files to PC**: Use the iOS Share Sheet (from Photos, Files, or "Open in Another App") and pick **发到贴环**.
+   - **Send text or links to PC**: Copy the text first, then run **发到贴环** (from Home Screen, Control Center, or **Settings → Accessibility → Touch → Back Tap**).
+   - **Pull from PC**: Run **从贴环拉取** to copy the PC's latest clipboard entry onto the iPhone clipboard.
+
+> Without a Mac for signing, use the Web page above, or click **Copy Shortcuts config** in Settings to get `sendUrl`, `latestUrl`, and `token` and create the actions manually (`Get Contents of URL` with `Authorization: Bearer <token>`, `POST` with Request Body set to File for sending, or `GET` followed by `Copy to Clipboard` for pulling).
 
 ## System Requirements
 

@@ -2,19 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>WFWorkflowName</key>
-	<string>PasteOrbitPair</string>
-	<key>WFWorkflowClientVersion</key>
-	<string>3036.0.4.2</string>
-	<key>WFWorkflowMinimumClientVersion</key>
-	<integer>900</integer>
-	<key>WFWorkflowMinimumClientVersionString</key>
-	<string>900</string>
-	<key>WFWorkflowIcon</key>
-	<dict>
-		<key>WFWorkflowIconStartColor</key>
-		<integer>463140863</integer>
-	</dict>
 	<key>WFWorkflowActions</key>
 	<array>
 		<dict>
@@ -155,6 +142,8 @@
 					<dict>
 						<key>string</key>
 						<string>host</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -213,6 +202,8 @@
 					<dict>
 						<key>string</key>
 						<string>endpoint</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -271,6 +262,8 @@
 					<dict>
 						<key>string</key>
 						<string>token</string>
+						<key>attachmentsByRange</key>
+						<dict/>
 					</dict>
 				</dict>
 				<key>UUID</key>
@@ -722,15 +715,41 @@
 			</dict>
 		</dict>
 	</array>
-	<key>WFWorkflowTypes</key>
+	<key>WFWorkflowClientVersion</key>
+	<string>3036.0.4.2</string>
+	<key>WFWorkflowHasOutputFallback</key>
+	<false/>
+	<key>WFWorkflowHasShortcutInputVariables</key>
+	<true/>
+	<key>WFWorkflowIcon</key>
+	<dict>
+		<key>WFWorkflowIconGlyphNumber</key>
+		<integer>59511</integer>
+		<key>WFWorkflowIconStartColor</key>
+		<integer>463140863</integer>
+	</dict>
+	<key>WFWorkflowImportQuestions</key>
 	<array/>
 	<key>WFWorkflowInputContentItemClasses</key>
 	<array>
 		<string>WFStringContentItem</string>
 		<string>WFURLContentItem</string>
 		<string>WFImageContentItem</string>
+		<string>WFPhotoMediaContentItem</string>
+		<string>WFPDFContentItem</string>
 		<string>WFGenericFileContentItem</string>
 		<string>WFRichTextContentItem</string>
+		<string>WFArticleContentItem</string>
+		<string>WFWebPageContentItem</string>
+		<string>WFAVAssetContentItem</string>
 	</array>
+	<key>WFWorkflowMinimumClientVersion</key>
+	<integer>900</integer>
+	<key>WFWorkflowMinimumClientVersionString</key>
+	<string>900</string>
+	<key>WFWorkflowOutputContentItemClasses</key>
+	<array/>
+	<key>WFWorkflowTypes</key>
+	<array/>
 </dict>
 </plist>

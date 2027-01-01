@@ -25,10 +25,13 @@ def text(*parts):
             value += "\ufffc"
         else:
             value += part
-    result = {"string": value}
-    if ranges:
-        result["attachmentsByRange"] = ranges
-    return {"WFSerializationType": "WFTextTokenString", "Value": result}
+    return {
+        "WFSerializationType": "WFTextTokenString",
+        "Value": {
+            "string": value,
+            "attachmentsByRange": ranges,
+        },
+    }
 
 
 class Workflow:
@@ -55,6 +58,12 @@ class Workflow:
         self.groups.append(("conditional", group))
         self.add("conditional", GroupingIdentifier=group, WFControlFlowMode=0,
                  WFInput={"Type": "Variable", "Variable": value}, WFCondition=code)
+
+    def repeat_each(self, value):
+        group = str(uuid.uuid5(uuid.NAMESPACE_URL, f"PasteOrbit/{self.namespace}/repeat/{len(self.actions)}")).upper()
+        self.groups.append(("repeat.each", group))
+        self.add("repeat.each", GroupingIdentifier=group, WFControlFlowMode=0, WFInput=value)
+        return variable("Repeat Item")
 
     def end(self):
         name, group = self.groups.pop()
@@ -90,22 +99,33 @@ class Workflow:
         return host, endpoint, token
 
 
-def make_shortcut(name, actions, types=None, color=463140863):
+def make_shortcut(actions, types=None, color=463140863, glyph=59511, has_input=False):
     return {
-        "WFWorkflowName": name,
-        "WFWorkflowClientVersion": "3036.0.4.2",
-        "WFWorkflowMinimumClientVersion": 900,
-        "WFWorkflowMinimumClientVersionString": "900",
-        "WFWorkflowIcon": {"WFWorkflowIconStartColor": color},
         "WFWorkflowActions": actions,
-        "WFWorkflowTypes": types or [],
+        "WFWorkflowClientVersion": "3036.0.4.2",
+        "WFWorkflowHasOutputFallback": False,
+        "WFWorkflowHasShortcutInputVariables": has_input,
+        "WFWorkflowIcon": {
+            "WFWorkflowIconGlyphNumber": glyph,
+            "WFWorkflowIconStartColor": color,
+        },
+        "WFWorkflowImportQuestions": [],
         "WFWorkflowInputContentItemClasses": [
             "WFStringContentItem",
             "WFURLContentItem",
             "WFImageContentItem",
+            "WFPhotoMediaContentItem",
+            "WFPDFContentItem",
             "WFGenericFileContentItem",
             "WFRichTextContentItem",
+            "WFArticleContentItem",
+            "WFWebPageContentItem",
+            "WFAVAssetContentItem",
         ],
+        "WFWorkflowMinimumClientVersion": 900,
+        "WFWorkflowMinimumClientVersionString": "900",
+        "WFWorkflowOutputContentItemClasses": [],
+        "WFWorkflowTypes": types or [],
     }
 
 
@@ -134,7 +154,7 @@ def build_pair():
              WFNotificationActionBody=text("已保存 ", host, "（Wi-Fi：", wifi, "）"),
              WFNotificationActionSound=False)
     assert not flow.groups
-    return make_shortcut("PasteOrbitPair", flow.actions, types=[])
+    return make_shortcut(flow.actions, types=[], has_input=True)
 
 
 def build_send():
@@ -145,28 +165,29 @@ def build_send():
     flow.end()
     flow.require(payload, "没有可发送的内容，请先复制或从共享菜单触发。")
     host, endpoint, token = flow.load_device_for_wifi()
-    url = flow.add("url", WFURLActionURL=text(endpoint, "/api/send?token=", token))
-    flow.add("downloadurl", WFInput=url, WFHTTPMethod="POST", WFHTTPBodyType="File",
-             WFRequestVariable=payload)
+    item = flow.repeat_each(payload)
+    flow.add("downloadurl", WFURL=text(endpoint, "/api/send?token=", token),
+             WFHTTPMethod="POST", WFHTTPBodyType="File", WFRequestVariable=item)
+    flow.end()
     flow.add("notification", WFNotificationActionTitle="PasteOrbit",
              WFNotificationActionBody=text("已添加到 ", host, " 剪贴板"),
              WFNotificationActionSound=False)
     assert not flow.groups
-    return make_shortcut("发到贴环", flow.actions, types=["ActionExtension", "NCWidget"])
+    return make_shortcut(flow.actions, types=["ActionExtension", "NCWidget"], has_input=True)
 
 
 def build_pull():
     flow = Workflow("pull")
     host, endpoint, token = flow.load_device_for_wifi()
-    url = flow.add("url", WFURLActionURL=text(endpoint, "/api/latest?raw=1&token=", token))
-    content = flow.add("downloadurl", WFInput=url, WFHTTPMethod="GET")
+    content = flow.add("downloadurl", WFURL=text(endpoint, "/api/latest?raw=1&token=", token),
+                       WFHTTPMethod="GET")
     flow.require(content, "电脑剪贴板历史为空或无法连接。")
     flow.add("setclipboard", WFInput=content)
     flow.add("notification", WFNotificationActionTitle="PasteOrbit",
              WFNotificationActionBody=text("已从 ", host, " 拉取到剪贴板"),
              WFNotificationActionSound=False)
     assert not flow.groups
-    return make_shortcut("从贴环拉取", flow.actions, types=["NCWidget"])
+    return make_shortcut(flow.actions, types=["NCWidget"], has_input=False)
 
 
 def main():

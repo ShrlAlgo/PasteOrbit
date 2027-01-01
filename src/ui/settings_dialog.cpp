@@ -30,6 +30,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -511,10 +512,8 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     addCard(general, QStringLiteral("SettingsMonitorImagesCardHeader"), {}, monitorImages_);
     addCard(general, QStringLiteral("SettingsMonitorFilesCardHeader"), {}, monitorFiles_);
     addCard(general, QStringLiteral("SettingsNormalizeUnicodeHeader"), QStringLiteral("SettingsNormalizeUnicodeDescription"), normalizeUnicodeText_);
-    addCard(general, QStringLiteral("SettingsRestoreClipboardAfterPasteHeader"),
-            QStringLiteral("SettingsRestoreClipboardAfterPasteDescription"), restoreClipboardAfterPaste_);
-    addCard(general, QStringLiteral("SettingsMoveToTopAfterPasteHeader"),
-            QStringLiteral("SettingsMoveToTopAfterPasteDescription"), moveToTopAfterPaste_);
+    addCard(general, QStringLiteral("SettingsRestoreClipboardAfterPasteHeader"), {}, restoreClipboardAfterPaste_);
+    addCard(general, QStringLiteral("SettingsMoveToTopAfterPasteHeader"), {}, moveToTopAfterPaste_);
     auto *appearanceHeading = new QLabel(AppLocalization::get(QStringLiteral("SettingsAppearanceSectionText")), general);
     appearanceHeading->setObjectName(QStringLiteral("SectionHeading"));
     appearanceHeading->setProperty("LocalizationKey", QStringLiteral("SettingsAppearanceSectionText"));
@@ -532,10 +531,6 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     addTab(general, QStringLiteral("SettingsGeneralNavigationContent"));
 
     auto *hotkeys = createPage();
-    auto *hint = new QLabel(AppLocalization::get(QStringLiteral("ShortcutCaptureHint")), hotkeys);
-    hint->setProperty("LocalizationKey", QStringLiteral("ShortcutCaptureHint"));
-    hint->setWordWrap(true);
-    pageLayout(hotkeys)->addWidget(hint);
     interceptWinV_ = new oclero::qlementine::Switch(hotkeys);
 #ifdef Q_OS_WIN
     addCard(hotkeys, QStringLiteral("SettingsInterceptWinVCardHeader"), QStringLiteral("SettingsInterceptWinVCardDescription"), interceptWinV_);
@@ -666,8 +661,7 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     connect(excludedApplications_, &QLineEdit::textEdited, processButton, [processButton](const QString &) {
         processButton->setChecked(true);
     });
-    addCard(privacy, QStringLiteral("SettingsExcludedAppsCardHeader"),
-            QStringLiteral("SettingsExcludedAppsCardDescription"), excludedRow);
+    addCard(privacy, QStringLiteral("SettingsExcludedAppsCardHeader"), {}, excludedRow);
     auto *backupRow = new QWidget(privacy);
     auto *backupLayout = new QHBoxLayout(backupRow);
     backupLayout->setContentsMargins(0, 0, 0, 0);
@@ -686,16 +680,11 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     lanSyncHeading->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncSectionText"));
     pageLayout(privacy)->addWidget(lanSyncHeading);
     lanSyncEnabled_ = new oclero::qlementine::Switch(privacy);
-    addCard(privacy, QStringLiteral("SettingsLanSyncHeader"), QStringLiteral("SettingsLanSyncDescription"), lanSyncEnabled_);
+    addCard(privacy, QStringLiteral("SettingsLanSyncHeader"), {}, lanSyncEnabled_);
     lanSyncPanel_ = new QWidget(privacy);
     auto *lanLayout = new QVBoxLayout(lanSyncPanel_);
     lanLayout->setContentsMargins(0, 4, 0, 4);
     lanLayout->setSpacing(6);
-    auto *lanHint = new QLabel(AppLocalization::get(QStringLiteral("SettingsLanSyncScanHint")), lanSyncPanel_);
-    lanHint->setObjectName(QStringLiteral("MutedText"));
-    lanHint->setWordWrap(true);
-    lanHint->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncScanHint"));
-    lanLayout->addWidget(lanHint);
     auto *qrModeRow = new QHBoxLayout;
     qrModeRow->setContentsMargins(0, 0, 0, 0);
     qrModeRow->setSpacing(6);
@@ -746,8 +735,45 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     lanButtons->addWidget(copyUrlButton, 1);
     lanButtons->addWidget(copyShortcutsButton, 1);
     lanLayout->addLayout(lanButtons);
+    auto *peerButtons = new QHBoxLayout;
+    peerButtons->setContentsMargins(0, 0, 0, 0);
+    peerButtons->setSpacing(6);
+    auto *copyPairCodeButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncCopyPairCode")), lanSyncPanel_);
+    auto *pairComputerButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")), lanSyncPanel_);
+    copyPairCodeButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncCopyPairCode"));
+    pairComputerButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncPairComputer"));
+    peerButtons->addWidget(copyPairCodeButton, 1);
+    peerButtons->addWidget(pairComputerButton, 1);
+    lanLayout->addLayout(peerButtons);
     lanLayout->addWidget(resetTokenButton);
+    lanSyncPeersBox_ = new QWidget(lanSyncPanel_);
+    auto *peersLayout = new QVBoxLayout(lanSyncPeersBox_);
+    peersLayout->setContentsMargins(0, 4, 0, 0);
+    peersLayout->setSpacing(4);
+    lanLayout->addWidget(lanSyncPeersBox_);
     pageLayout(privacy)->addWidget(lanSyncPanel_);
+    connect(copyPairCodeButton, &QPushButton::clicked, this, [this] {
+        const QString ip = LanSyncService::preferredLanAddress();
+        if (ip.isEmpty()) return;
+        bool needPersist = false;
+        if (settings_.lanSyncToken.isEmpty()) {
+            settings_.lanSyncToken = LanSyncService::generateToken();
+            needPersist = true;
+        }
+        if (settings_.lanSyncDeviceId.isEmpty()) {
+            settings_.lanSyncDeviceId = LanSyncService::generateDeviceId();
+            needPersist = true;
+        }
+        if (needPersist) persist();
+        LanSyncPeer self;
+        self.id = settings_.lanSyncDeviceId;
+        self.name = QSysInfo::machineHostName();
+        self.endpoint = QStringLiteral("http://%1:%2").arg(ip, QString::number(settings_.lanSyncPort));
+        self.token = settings_.lanSyncToken;
+        QApplication::clipboard()->setText(LanSyncService::encodePairCode(self));
+        QToolTip::showText(QCursor::pos(), AppLocalization::get(QStringLiteral("SettingsLanSyncCopied")), this, rect(), 2000);
+    });
+    connect(pairComputerButton, &QPushButton::clicked, this, &SettingsDialog::pairRemoteComputer);
     connect(copyUrlButton, &QPushButton::clicked, this, [this] {
         const QString ip = LanSyncService::preferredLanAddress();
         if (ip.isEmpty() || settings_.lanSyncToken.isEmpty()) return;
@@ -1132,6 +1158,114 @@ void SettingsDialog::updateLanSyncUi() {
         lanSyncQr_->setPixmap(lanSyncWebPixmap_);
         lanSyncUrl_->setText(base);
     }
+    syncLanSyncPeersUi();
+}
+
+void SettingsDialog::syncLanSyncPeersUi() {
+    if (!lanSyncPeersBox_) return;
+    auto *layout = qobject_cast<QVBoxLayout *>(lanSyncPeersBox_->layout());
+    if (!layout) return;
+    while (auto *item = layout->takeAt(0)) {
+        if (item->widget()) item->widget()->deleteLater();
+        delete item;
+    }
+    lanSyncPeersBox_->setVisible(!settings_.lanSyncPeers.isEmpty());
+    if (settings_.lanSyncPeers.isEmpty()) return;
+
+    auto *title = new QLabel(AppLocalization::get(QStringLiteral("SettingsLanSyncPairedPeers")), lanSyncPeersBox_);
+    title->setObjectName(QStringLiteral("MutedText"));
+    layout->addWidget(title);
+
+    for (const auto &peer : settings_.lanSyncPeers) {
+        auto *row = new QWidget(lanSyncPeersBox_);
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 2, 0, 2);
+        rowLayout->setSpacing(6);
+        auto *label = new QLabel(QStringLiteral("%1 (%2)").arg(peer.name, peer.endpoint), row);
+        label->setWordWrap(true);
+        auto *removeButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncRemovePeer")), row);
+        removeButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        const QString peerId = peer.id;
+        connect(removeButton, &QPushButton::clicked, this, [this, peerId] {
+            settings_.lanSyncPeers.removeIf([&peerId](const LanSyncPeer &p) { return p.id == peerId; });
+            syncLanSyncPeersUi();
+            persist();
+        });
+        rowLayout->addWidget(label, 1);
+        rowLayout->addWidget(removeButton);
+        layout->addWidget(row);
+    }
+}
+
+void SettingsDialog::pairRemoteComputer() {
+    const QString ip = LanSyncService::preferredLanAddress();
+    if (ip.isEmpty()) {
+        QMessageBox::warning(this, AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+                             AppLocalization::get(QStringLiteral("SettingsLanSyncUnavailable")));
+        return;
+    }
+    QString initial;
+    if (const auto *mime = QApplication::clipboard()->mimeData(); mime && mime->hasText()) {
+        const QString clip = mime->text().trimmed();
+        if (clip.startsWith(QStringLiteral("pasteorbit-pair:"), Qt::CaseInsensitive)) initial = clip;
+    }
+    bool ok = false;
+    const QString code = QInputDialog::getText(
+        this,
+        AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+        AppLocalization::get(QStringLiteral("SettingsLanSyncPairPrompt")),
+        QLineEdit::Normal, initial, &ok).trimmed();
+    if (!ok || code.isEmpty()) return;
+
+    const auto decoded = LanSyncService::decodePairCode(code);
+    if (!decoded) {
+        QMessageBox::warning(this, AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+                             AppLocalization::get(QStringLiteral("SettingsLanSyncPairInvalid")));
+        return;
+    }
+    bool needPersist = false;
+    if (settings_.lanSyncToken.isEmpty()) {
+        settings_.lanSyncToken = LanSyncService::generateToken();
+        needPersist = true;
+    }
+    if (settings_.lanSyncDeviceId.isEmpty()) {
+        settings_.lanSyncDeviceId = LanSyncService::generateDeviceId();
+        needPersist = true;
+    }
+    if (decoded->id == settings_.lanSyncDeviceId) {
+        QMessageBox::warning(this, AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+                             AppLocalization::get(QStringLiteral("SettingsLanSyncPairSelf")));
+        return;
+    }
+    if (needPersist) persist();
+
+    LanSyncPeer self;
+    self.id = settings_.lanSyncDeviceId;
+    self.name = QSysInfo::machineHostName();
+    self.endpoint = QStringLiteral("http://%1:%2").arg(ip, QString::number(settings_.lanSyncPort));
+    self.token = settings_.lanSyncToken;
+
+    LanSyncService::requestPairWithRemote(*decoded, self, this,
+        [this](bool paired, const LanSyncPeer &resolved, const QString &error) {
+        if (!paired) {
+            QMessageBox::warning(this, AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+                                 AppLocalization::format(QStringLiteral("SettingsLanSyncPairFailed"), {error}));
+            return;
+        }
+        bool updated = false;
+        for (auto &existing : settings_.lanSyncPeers) {
+            if (existing.id == resolved.id) {
+                existing = resolved;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) settings_.lanSyncPeers.append(resolved);
+        syncLanSyncPeersUi();
+        persist();
+        QMessageBox::information(this, AppLocalization::get(QStringLiteral("SettingsLanSyncPairComputer")),
+                                 AppLocalization::format(QStringLiteral("SettingsLanSyncPairSuccess"), {resolved.name}));
+    });
 }
 
 void SettingsDialog::refreshLocalization() {
@@ -1155,6 +1289,7 @@ void SettingsDialog::refreshLocalization() {
         const auto tooltipKey = widget->property("TooltipLocalizationKey").toString();
         if (!tooltipKey.isEmpty()) widget->setToolTip(AppLocalization::get(tooltipKey));
     }
+    syncLanSyncPeersUi();
     theme_->setItemText(0, themeLabel(QStringLiteral("System")));
     theme_->setItemText(1, themeLabel(QStringLiteral("Light")));
     theme_->setItemText(2, themeLabel(QStringLiteral("Dark")));
