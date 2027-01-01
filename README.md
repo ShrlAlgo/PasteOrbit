@@ -71,6 +71,16 @@ Useful for triggering sync from the iOS Share Sheet, Home Screen, Control Center
 
 > Without a Mac for signing, use the Web page above, or click **Copy Shortcuts config** in Settings to get `sendUrl`, `latestUrl`, and `token` and create the actions manually (`Get Contents of URL` with `Authorization: Bearer <token>`, `POST` with Request Body set to File for sending, or `GET` followed by `Copy to Clipboard` for pulling).
 
+### Multi-PC auto-sync (Windows ↔ macOS)
+
+Computers running PasteOrbit on the same LAN automatically sync clipboard changes once paired:
+
+1. Enable **LAN & iOS Sync** in **Settings → Privacy** on both computers.
+2. On Computer A, click **Copy PC pair code** and send the code to Computer B.
+3. On Computer B, click **Pair a PC** (auto-filled when the code is on the clipboard) and confirm. Both computers store each other under **Paired computers** and can be removed at any time.
+4. **LAN auto-discovery & background push**: While enabled, PasteOrbit broadcasts its device ID and port over UDP `48765` (without tokens or clipboard data) so paired computers automatically refresh endpoints after IP changes. Local text, images, and single files (≤ 20 MB) are pushed asynchronously to online paired computers and labeled `<Host> (LAN)` without sync loops.
+5. Received files are stored in the cache directory; click **Open received folder** in Settings to browse or clean them up (deleting history records does not delete received files).
+
 ## System Requirements
 
 - Windows 10 version 1809 or later.
