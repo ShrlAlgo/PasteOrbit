@@ -437,6 +437,7 @@
   <data name="SettingsLanSyncWebQr" xml:space="preserve"><value>网页二维码</value></data>
   <data name="SettingsLanSyncShortcutsQr" xml:space="preserve"><value>快捷指令配对码</value></data>
   <data name="SettingsLanSyncCopyShortcuts" xml:space="preserve"><value>复制快捷指令配置</value></data>
+  <data name="SettingsLanSyncOpenFolder" xml:space="preserve"><value>打开接收目录</value></data>
   <data name="SettingsLanSyncResetToken" xml:space="preserve"><value>重置密钥</value></data>
   <data name="SettingsLanSyncCopied" xml:space="preserve"><value>已复制到剪贴板</value></data>
   <data name="SettingsLanSyncUnavailable" xml:space="preserve"><value>未检测到可用局域网 IPv4 地址</value></data>

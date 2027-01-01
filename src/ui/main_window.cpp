@@ -850,6 +850,13 @@ void MainWindow::buildUi() {
     headerLayout->addWidget(settingsButton_);
     headerLayout->addWidget(pinButton_);
     headerLayout->addStretch(1);
+    sourceFilterChip_ = new QToolButton(header);
+    sourceFilterChip_->setObjectName(QStringLiteral("SourceFilterChip"));
+    sourceFilterChip_->setMaximumWidth(130);
+    sourceFilterChip_->setFocusPolicy(Qt::NoFocus);
+    sourceFilterChip_->hide();
+    connect(sourceFilterChip_, &QToolButton::clicked, this, [this] { setSourceFilter(std::nullopt); });
+    headerLayout->addWidget(sourceFilterChip_);
     root->addWidget(header);
 
     auto *searchFrame = new QWidget(this);
@@ -1188,6 +1195,8 @@ void MainWindow::applyTheme() {
         "QToolButton#FilterButton:hover{background:%3;} QToolButton#FilterButton:checked{color:white;background:#0078D4;}"
         "QToolButton#SourceFilterButton{color:%1;background:%2;border:0;border-radius:6px;min-width:32px;max-width:32px;min-height:32px;max-height:32px;}"
         "QToolButton#SourceFilterButton:hover{background:%3;} QToolButton#SourceFilterButton:checked{background:%3;} QToolButton#SourceFilterButton:checked:hover{background:%5;}"
+        "QToolButton#SourceFilterChip{color:%1;background:%2;border:0;border-radius:6px;padding:2px 8px;}"
+        "QToolButton#SourceFilterChip:hover{background:%3;}"
         "QToolButton#NewGroupButton{color:%4;background:transparent;border:1px dashed %4;border-radius:6px;min-width:30px;max-width:30px;min-height:30px;max-height:30px;margin-right:6px;}"
         "QToolButton#NewGroupButton:hover{color:%1;background:%3;border:1px dashed %1;}"
         "QListView#HistoryList{background:transparent;color:%1;border:0;outline:0;}"
@@ -1675,6 +1684,14 @@ void MainWindow::updateVisibleThumbnails() {
 void MainWindow::setSourceFilter(std::optional<QString> source) {
     selectedSource_ = std::move(source);
     sourceButton_->setChecked(selectedSource_.has_value());
+    sourceFilterChip_->setVisible(selectedSource_.has_value());
+    if (selectedSource_) {
+        const QString label = selectedSource_->isEmpty()
+            ? AppLocalization::get(QStringLiteral("UnknownSource")) : *selectedSource_;
+        sourceFilterChip_->setText(sourceFilterChip_->fontMetrics().elidedText(label, Qt::ElideMiddle, 114));
+        sourceFilterChip_->setToolTip(label);
+        sourceFilterChip_->setAccessibleName(label);
+    }
     searchTimer_.stop();
     historyList_->verticalScrollBar()->setValue(0);
     refreshHistory();

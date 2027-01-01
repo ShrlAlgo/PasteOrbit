@@ -32,6 +32,7 @@
 #include <QListWidgetItem>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -745,13 +746,26 @@ SettingsDialog::SettingsDialog(AppSettings settings, QString databasePath, QStri
     peerButtons->addWidget(copyPairCodeButton, 1);
     peerButtons->addWidget(pairComputerButton, 1);
     lanLayout->addLayout(peerButtons);
-    lanLayout->addWidget(resetTokenButton);
+    auto *lanManageRow = new QHBoxLayout;
+    lanManageRow->setContentsMargins(0, 0, 0, 0);
+    lanManageRow->setSpacing(6);
+    auto *openFolderButton = new QPushButton(AppLocalization::get(QStringLiteral("SettingsLanSyncOpenFolder")), lanSyncPanel_);
+    openFolderButton->setProperty("LocalizationKey", QStringLiteral("SettingsLanSyncOpenFolder"));
+    lanManageRow->addWidget(openFolderButton, 1);
+    lanManageRow->addWidget(resetTokenButton, 1);
+    lanLayout->addLayout(lanManageRow);
     lanSyncPeersBox_ = new QWidget(lanSyncPanel_);
     auto *peersLayout = new QVBoxLayout(lanSyncPeersBox_);
     peersLayout->setContentsMargins(0, 4, 0, 0);
     peersLayout->setSpacing(4);
     lanLayout->addWidget(lanSyncPeersBox_);
     pageLayout(privacy)->addWidget(lanSyncPanel_);
+    connect(openFolderButton, &QPushButton::clicked, this, [] {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+            + QStringLiteral("/PasteOrbit/LanSync");
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
     connect(copyPairCodeButton, &QPushButton::clicked, this, [this] {
         const QString ip = LanSyncService::preferredLanAddress();
         if (ip.isEmpty()) return;

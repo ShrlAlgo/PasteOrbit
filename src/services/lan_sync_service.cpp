@@ -34,8 +34,11 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
+#include <QtCore/private/qzipreader_p.h>
 
+#include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace {
 constexpr qint64 MaxHeaderBytes = 8 * 1024;
@@ -153,6 +156,68 @@ void normalizeZipUtf8Flags(QByteArray &data) {
         }
         pos = nextPos;
     }
+}
+
+// 微信 iOS 转发聊天记录时会把单条文字或单张图片也打包成含「聊天记录.txt」的 ZIP。
+// 仅在确认包内只有单条纯文本（返回 1）或单张图片（返回 2）时自动拆包；多文件或图文混合返回 0 保留原 ZIP。
+int tryUnpackSingleWeChatChatZip(const QByteArray &zipData, QString &outText, QByteArray &outImage, QString &outImageMime) {
+    QByteArray copy = zipData;
+    QBuffer buffer(&copy);
+    if (!buffer.open(QIODevice::ReadOnly)) return 0;
+    QZipReader reader(&buffer);
+    if (!reader.isReadable()) return 0;
+
+    QString summaryEntry;
+    qint64 summarySize = 0;
+    QStringList attachmentEntries;
+    for (const auto &info : reader.fileInfoList()) {
+        const QString path = info.filePath;
+        // 微信导出的 ZIP 条目 external_attr 为 0，QZipReader 会将 isFile 置为 false，只按目录特征过滤。
+        if (info.isDir || path.isEmpty() || path.endsWith(QLatin1Char('/')) || path.endsWith(QLatin1Char('\\')))
+            continue;
+        if (path.startsWith(QStringLiteral("__MACOSX/")) || path.endsWith(QStringLiteral("/.DS_Store"))
+            || path == QStringLiteral(".DS_Store")) {
+            continue;
+        }
+        const bool isRootTxt = !path.contains(QLatin1Char('/')) && !path.contains(QLatin1Char('\\'))
+            && path.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive);
+        if (isRootTxt && summaryEntry.isEmpty()) {
+            summaryEntry = path;
+            summarySize = info.size;
+        } else {
+            attachmentEntries.append(path);
+        }
+    }
+    if (summaryEntry.isEmpty()) return 0;
+
+    // Qt QZipReader::fileInfoList 在设置 bit 11 时用 UTF-8 解码路径，但 fileData() 固定用 fromLocal8Bit 匹配；
+    // 中文 Windows 下 Local8Bit 为 GBK，需同时尝试原路径和将 UTF-8 字节按 Local8Bit 解释的键名。
+    const auto readEntry = [&reader](const QString &entryPath) {
+        QByteArray data = reader.fileData(entryPath);
+        if (data.isEmpty()) data = reader.fileData(QString::fromLocal8Bit(entryPath.toUtf8()));
+        return data;
+    };
+
+    if (attachmentEntries.isEmpty()) {
+        if (summarySize <= 0 || summarySize > 2 * 1024 * 1024) return 0;
+        QString text = QString::fromUtf8(readEntry(summaryEntry));
+        if (text.startsWith(QChar(0xFEFF))) text.remove(0, 1);
+        text = text.trimmed();
+        if (text.isEmpty()) return 0;
+        outText = std::move(text);
+        return 1;
+    }
+
+    if (attachmentEntries.size() == 1 && summarySize <= 512) {
+        const QByteArray imgData = readEntry(attachmentEntries.first());
+        if (imgData.isEmpty() || imgData.size() > 32 * 1024 * 1024) return 0;
+        const QString mime = QMimeDatabase().mimeTypeForData(imgData).name();
+        if (!mime.startsWith(QStringLiteral("image/"))) return 0;
+        outImage = imgData;
+        outImageMime = mime;
+        return 2;
+    }
+    return 0;
 }
 
 void writeHttpResponse(QTcpSocket *socket, int statusCode, const QByteArray &statusText,
@@ -1314,6 +1379,31 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
                     || detectedMime.startsWith(QStringLiteral("image/")));
             if (singleImage && saveImageItem(fileParts.first().data, detectedMime, sourceApp)) {
                 ++savedCount;
+            } else if (fileParts.size() == 1 && fileParts.first().filename.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
+                QByteArray fileData = fileParts.first().data;
+                normalizeZipUtf8Flags(fileData);
+                QString unpackedText;
+                QByteArray unpackedImage;
+                QString unpackedMime;
+                const int unpacked = tryUnpackSingleWeChatChatZip(fileData, unpackedText, unpackedImage, unpackedMime);
+                if (unpacked == 1 && saveTextItem(unpackedText, sourceApp)) {
+                    ++savedCount;
+                } else if (unpacked == 2 && saveImageItem(unpackedImage, unpackedMime, sourceApp)) {
+                    ++savedCount;
+                } else {
+                    const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                        + QStringLiteral("/PasteOrbit/LanSync/")
+                        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"))
+                        + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+                    if (QDir().mkpath(dirPath)) {
+                        const QString fullPath = QDir(dirPath).filePath(sanitizeFileName(fileParts.first().filename));
+                        QFile out(fullPath);
+                        if (out.open(QIODevice::WriteOnly) && out.write(fileData) == fileData.size()
+                            && saveFilesItem({fullPath}, sourceApp)) {
+                            ++savedCount;
+                        }
+                    }
+                }
             } else if (!fileParts.isEmpty()) {
                 const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
                     + QStringLiteral("/PasteOrbit/LanSync/")
@@ -1385,18 +1475,32 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
                         rawName = QStringLiteral("PasteOrbit_%1.%2")
                             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")), ext);
                     }
-                    const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                        + QStringLiteral("/PasteOrbit/LanSync/")
-                        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"))
-                        + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
-                    if (QDir().mkpath(dirPath)) {
-                        const QString fullPath = QDir(dirPath).filePath(sanitizeFileName(rawName));
-                        QByteArray fileData = body;
-                        if (fullPath.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
-                            normalizeZipUtf8Flags(fileData);
-                        QFile out(fullPath);
-                        if (out.open(QIODevice::WriteOnly) && out.write(fileData) == fileData.size() && saveFilesItem({fullPath}, sourceApp))
+                    QByteArray fileData = body;
+                    const bool isZip = rawName.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)
+                        || fileData.startsWith("PK\x03\x04");
+                    if (isZip) {
+                        normalizeZipUtf8Flags(fileData);
+                        QString unpackedText;
+                        QByteArray unpackedImage;
+                        QString unpackedMime;
+                        const int unpacked = tryUnpackSingleWeChatChatZip(fileData, unpackedText, unpackedImage, unpackedMime);
+                        if (unpacked == 1 && saveTextItem(unpackedText, sourceApp)) {
                             ++savedCount;
+                        } else if (unpacked == 2 && saveImageItem(unpackedImage, unpackedMime, sourceApp)) {
+                            ++savedCount;
+                        }
+                    }
+                    if (savedCount == 0) {
+                        const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                            + QStringLiteral("/PasteOrbit/LanSync/")
+                            + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"))
+                            + QLatin1Char('_') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+                        if (QDir().mkpath(dirPath)) {
+                            const QString fullPath = QDir(dirPath).filePath(sanitizeFileName(rawName));
+                            QFile out(fullPath);
+                            if (out.open(QIODevice::WriteOnly) && out.write(fileData) == fileData.size() && saveFilesItem({fullPath}, sourceApp))
+                                ++savedCount;
+                        }
                     }
                 } else if (savedCount == 0) {
                     QString text = QString::fromUtf8(body);

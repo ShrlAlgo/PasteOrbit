@@ -437,6 +437,7 @@
   <data name="SettingsLanSyncWebQr" xml:space="preserve"><value>Web QR</value></data>
   <data name="SettingsLanSyncShortcutsQr" xml:space="preserve"><value>Shortcuts QR</value></data>
   <data name="SettingsLanSyncCopyShortcuts" xml:space="preserve"><value>Copy Shortcuts config</value></data>
+  <data name="SettingsLanSyncOpenFolder" xml:space="preserve"><value>Open received folder</value></data>
   <data name="SettingsLanSyncResetToken" xml:space="preserve"><value>Reset token</value></data>
   <data name="SettingsLanSyncCopied" xml:space="preserve"><value>Copied to clipboard</value></data>
   <data name="SettingsLanSyncUnavailable" xml:space="preserve"><value>No available LAN IPv4 address found</value></data>

@@ -76,6 +76,7 @@ target_link_libraries(PasteOrbitNative PRIVATE
     Qt6::Sql
     Qt6::Concurrent
     Qt6::Network
+    Qt6::CorePrivate
     qlementine
 )
 if(WIN32)

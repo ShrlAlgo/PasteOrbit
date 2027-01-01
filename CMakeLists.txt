@@ -8,13 +8,13 @@ elseif(NOT WIN32)
     message(FATAL_ERROR "PasteOrbit supports Windows and macOS")
 endif()
 
-set(PASTEORBIT_VERSION "2.5.38" CACHE STRING "PasteOrbit application version")
+set(PASTEORBIT_VERSION "2.6.0" CACHE STRING "PasteOrbit application version")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql Concurrent Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql Concurrent Network CorePrivate)
 include(FetchContent)
 FetchContent_Declare(Qlementine
     GIT_REPOSITORY https://github.com/oclero/qlementine.git
