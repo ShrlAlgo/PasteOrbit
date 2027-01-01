@@ -61,15 +61,17 @@ If Windows Defender Firewall blocks access from your phone, allow `PasteOrbit.ex
 
 Useful for triggering sync from the iOS Share Sheet, Home Screen, Control Center, or Back Tap, with automatic Wi-Fi-based switching across multiple PCs:
 
-1. **Sign the templates on a Mac**: Copy `Scripts/ios-shortcuts/` (containing `PasteOrbitPair.plist`, `发到贴环.plist`, `从贴环拉取.plist`, and `SignOnMac.command`) to a Mac and run `SignOnMac.command` (or `zsh SignOnMac.command` in Terminal) to generate the 3 signed `.shortcut` files under `signed/`.
-2. **Import to iPhone**: AirDrop the 3 `.shortcut` files from `signed/` to your iPhone. When multiple files are AirDropped together, iOS saves them to the **Files** app under **Downloads**—open each file there and tap **Add Shortcut** (keep `PasteOrbitPair` named exactly `PasteOrbitPair`).
-3. **Pair each PC**: Switch to **Shortcuts QR** in **Settings → Privacy → LAN & iOS Sync**, scan it with the iPhone Camera, and run `PasteOrbitPair`. It saves the current Wi-Fi SSID mapping to `Shortcuts/PasteOrbit.json` in iCloud Drive. Scan once on each PC (e.g., work and home) to switch targets automatically by Wi-Fi.
-4. **Daily use**:
+1. **Install the shortcuts**: Open the 3 iCloud links below on your iPhone and tap **Add Shortcut** (keep `PasteOrbitPair` named exactly `PasteOrbitPair`):
+   - [PasteOrbitPair](https://www.icloud.com/shortcuts/8ead868726604deb99e87b7258fac0df) (pair a PC by scanning its QR code)
+   - [发到贴环](https://www.icloud.com/shortcuts/4b9ca339eebe43e8b8fe21a420493e74) (send text, photos, or files from iPhone to PC)
+   - [从贴环拉取](https://www.icloud.com/shortcuts/01cc4ef69ac545b49ec34607e549b4d9) (pull the latest PC clipboard item to iPhone)
+2. **Pair each PC**: Switch to **Shortcuts QR** in **Settings → Privacy → LAN & iOS Sync**, scan it with the iPhone Camera, and run `PasteOrbitPair`. It saves the current Wi-Fi SSID mapping to `Shortcuts/PasteOrbit.json` in iCloud Drive. Scan once on each PC (e.g., work and home) to switch targets automatically by Wi-Fi.
+3. **Daily use**:
    - **Send photos, PDFs, or files to PC**: Use the iOS Share Sheet (from Photos, Files, or "Open in Another App") and pick **发到贴环**.
    - **Send text or links to PC**: Copy the text first, then run **发到贴环** (from Home Screen, Control Center, or **Settings → Accessibility → Touch → Back Tap**).
    - **Pull from PC**: Run **从贴环拉取** to copy the PC's latest clipboard entry onto the iPhone clipboard.
 
-> Without a Mac for signing, use the Web page above, or click **Copy Shortcuts config** in Settings to get `sendUrl`, `latestUrl`, and `token` and create the actions manually (`Get Contents of URL` with `Authorization: Bearer <token>`, `POST` with Request Body set to File for sending, or `GET` followed by `Copy to Clipboard` for pulling).
+> To inspect or self-sign the templates on a Mac, see `Scripts/ios-shortcuts/` and run `SignOnMac.command`. You can also click **Copy Shortcuts config** in Settings to get `sendUrl`, `latestUrl`, and `token` for custom Shortcuts.
 
 ### Multi-PC auto-sync (Windows ↔ macOS)
 
