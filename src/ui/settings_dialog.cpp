@@ -17,6 +17,7 @@
 #include <QComboBox>
 #include <QCursor>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QFrame>
@@ -43,6 +44,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QSysInfo>
 #include <QWheelEvent>
 #include <QTabBar>

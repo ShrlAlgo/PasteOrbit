@@ -18,11 +18,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -30,7 +25,8 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          setup-python: false
+          # aqtinstall 3.3.0 尚未适配 Qt 6.11 Windows 子目录布局，锁定已修复该问题的上游提交。
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
           # QtSvg 已包含在基础安装包中，不能作为额外模块安装。
           cache: true
 
