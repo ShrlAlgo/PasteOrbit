@@ -24,7 +24,7 @@ class HistoryModel final : public QAbstractListModel {
 public:
     enum Role { IdRole = Qt::UserRole + 1, KindRole, PreviewRole, SourceRole, UpdatedRole,
                 PinnedRole, SizeRole, TextLengthRole, ThumbnailRole, QuickPasteRole, FormatRole,
-                GroupRole, UnavailableRole, NoteRole, CardTextRole, CardMarkdownRole };
+                GroupRole, UnavailableRole, NoteRole, CardTextRole, CardMarkdownRole, SensitiveRole };
 
     explicit HistoryModel(QString databasePath, QObject *parent = nullptr);
     ~HistoryModel() override;
@@ -37,6 +37,7 @@ public:
     int quickPasteRow(int number) const;
     void setQuickPasteEnabled(bool enabled);
     void setPinned(const QString &id, bool pinned);
+    void setSensitive(const QString &id, bool itemSensitive, bool effectiveSensitive);
     void setGroup(const QString &id, int groupId);
     void setText(const QString &id, const QString &text, qint64 contentSize, const QString &format);
     void remove(const QString &id);

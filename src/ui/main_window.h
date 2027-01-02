@@ -110,7 +110,9 @@ private:
     void saveCapture(ClipboardCapture capture, QImage fallbackImage, quint32 sequence);
     void cleanupPasteFiles();
     void pasteRecord(const QString &id, bool plainText = false, bool asFile = false, bool queued = false);
+    void pasteRecordAsForm(const QString &id);
     void editRecordNote(const QString &id, bool clear = false);
+    void toggleSensitive(const QString &id);
     void openRowMenu(const QString &id);
     void openRecord(const QString &id);
     void addOpenTargets(QMenu *menu, const QStringList &targets);

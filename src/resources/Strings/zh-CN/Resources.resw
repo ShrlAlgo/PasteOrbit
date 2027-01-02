@@ -452,4 +452,10 @@
   <data name="SettingsLanSyncPairFailed" xml:space="preserve"><value>无法连接对端电脑：{0}</value></data>
   <data name="SettingsLanSyncPairSuccess" xml:space="preserve"><value>已与「{0}」完成双向配对，同一局域网下将自动同步剪贴板。</value></data>
   <data name="SettingsLanSyncPeerPairedNotice" xml:space="preserve"><value>已与电脑「{0}」建立局域网自动同步</value></data>
+  <data name="GroupSensitiveLabel" xml:space="preserve"><value>私密分组（隐藏内容且不通过局域网同步）</value></data>
+  <data name="SensitiveToggleMenuItem" xml:space="preserve"><value>隐藏内容（私密）</value></data>
+  <data name="PasteFormTabMenuItem" xml:space="preserve"><value>填表粘贴 (Tab)</value></data>
+  <data name="PasteOptionsMenu" xml:space="preserve"><value>粘贴方式</value></data>
+  <data name="DeleteProtectedItemTitle" xml:space="preserve"><value>删除记录</value></data>
+  <data name="DeleteProtectedItemMessage" xml:space="preserve"><value>该记录已分组或标记为私密，确定要删除吗？</value></data>
 </root>

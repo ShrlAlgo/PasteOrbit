@@ -17,6 +17,7 @@
 #include <QMoveEvent>
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
 #include <QButtonGroup>
@@ -107,6 +108,43 @@ QStringList availableOpenTargets(const QStringList &targets) {
         if (!url.isLocalFile() || QFileInfo::exists(url.toLocalFile())) available.append(target);
     }
     return available;
+}
+
+// 拆分填表粘贴字段：优先多行，其次单行 Tab 分列，最后单个「/」或「\」（排除网址和本地路径）。
+QStringList splitFormFields(const QString &text) {
+    QString normalized = text;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    QStringList lines;
+    for (const QString &line : normalized.split(QLatin1Char('\n'))) {
+        if (!line.trimmed().isEmpty()) lines.append(line);
+    }
+    if (lines.size() >= 2) return lines;
+    if (lines.size() != 1) return {};
+    const QString single = lines.first().trimmed();
+    if (single.contains(QLatin1Char('\t'))) {
+        QStringList cells;
+        for (const QString &cell : single.split(QLatin1Char('\t'))) {
+            if (!cell.trimmed().isEmpty()) cells.append(cell.trimmed());
+        }
+        if (cells.size() >= 2) return cells;
+    } else if (!single.contains(QStringLiteral("://"))
+               && !single.startsWith(QStringLiteral("\\\\"))
+               && !(single.size() >= 3 && single.at(1) == QLatin1Char(':')
+                    && (single.at(2) == QLatin1Char('\\') || single.at(2) == QLatin1Char('/')))) {
+        const int slashCount = single.count(QLatin1Char('/'));
+        const int backslashCount = single.count(QLatin1Char('\\'));
+        QChar sep;
+        if (slashCount == 1 && backslashCount == 0) sep = QLatin1Char('/');
+        else if (backslashCount == 1 && slashCount == 0) sep = QLatin1Char('\\');
+        if (!sep.isNull()) {
+            const qsizetype pos = single.indexOf(sep);
+            const QString leftPart = single.left(pos).trimmed();
+            const QString rightPart = single.mid(pos + 1).trimmed();
+            if (!leftPart.isEmpty() && !rightPart.isEmpty()) return {leftPart, rightPart};
+        }
+    }
+    return {};
 }
 
 class FilterFlowLayout final : public QLayout {
@@ -346,6 +384,9 @@ bool editGroupDialog(QWidget *parent, HistoryGroup &group) {
     fields->addWidget(icon);
     fields->addWidget(name, 1);
     layout->addLayout(fields);
+    auto *sensitiveBox = new QCheckBox(AppLocalization::get(QStringLiteral("GroupSensitiveLabel")), &dialog);
+    sensitiveBox->setChecked(group.sensitive);
+    layout->addWidget(sensitiveBox);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     auto *confirm = buttons->button(QDialogButtonBox::Ok);
     confirm->setEnabled(!name->text().trimmed().isEmpty());
@@ -359,6 +400,7 @@ bool editGroupDialog(QWidget *parent, HistoryGroup &group) {
     if (dialog.exec() != QDialog::Accepted) return false;
     group.name = name->text().trimmed();
     group.icon = QString(selectedIcon);
+    group.sensitive = sensitiveBox->isChecked();
     return true;
 }
 
@@ -1701,7 +1743,11 @@ void MainWindow::setSourceFilter(std::optional<QString> source) {
 void MainWindow::rebuildGroupButtons() {
     // 先移出新建按钮，重建分组后再追加，保证它始终排在最后。
     filterStrip_->layout()->removeWidget(newGroupButton_);
-    qDeleteAll(groupButtons_);
+    for (auto *button : groupButtons_) {
+        filterStrip_->layout()->removeWidget(button);
+        button->hide();
+        button->deleteLater();
+    }
     groupButtons_.clear();
     for (const auto &group : groups_) {
         auto *button = new QToolButton(filterStrip_);
@@ -1718,8 +1764,9 @@ void MainWindow::rebuildGroupButtons() {
             stylePopupMenu(menu, qApp->palette());
             auto *edit = menu->addAction(AppLocalization::get(QStringLiteral("EditGroupMenu")));
             auto *remove = menu->addAction(AppLocalization::get(QStringLiteral("DeleteGroupMenu")));
-            connect(edit, &QAction::triggered, this, [this, id] { editGroup(id); });
-            connect(remove, &QAction::triggered, this, [this, id] { deleteGroup(id); });
+            // 队列连接确保 QMenu::mouseReleaseEvent 退出后再进入模态 dialog.exec()，避免 menu->deleteLater() 引发悬空释放崩溃。
+            connect(edit, &QAction::triggered, this, [this, id] { editGroup(id); }, Qt::QueuedConnection);
+            connect(remove, &QAction::triggered, this, [this, id] { deleteGroup(id); }, Qt::QueuedConnection);
             connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
             preparePanelMenu(menu);
             menu->popup(button->mapToGlobal(position));
@@ -1780,6 +1827,7 @@ void MainWindow::saveGroup(HistoryGroup group, const QString &assignItemId) {
         if (result.groupId <= 0) return;
         if (!assignItemId.isEmpty()) setRecordGroup(assignItemId, result.groupId);
         else if (creating) setGroupFilter(result.groupId);
+        else refreshHistory();
     });
     watcher->setFuture(QtConcurrent::run(&writePool_, [path, group]() mutable {
         HistoryStore store(path);
@@ -2408,10 +2456,11 @@ void MainWindow::deleteRecord(const QString &id) {
     if (!item) return;
     const bool pinned = item->pinned;
     const int groupId = item->groupId;
-    if (pinned) activatePanel();
-    if (pinned && QMessageBox::question(this,
-            AppLocalization::get(QStringLiteral("DeletePinnedItemTitle")),
-            AppLocalization::get(QStringLiteral("DeletePinnedItemMessage")),
+    const bool needConfirm = pinned || groupId > 0 || item->sensitive;
+    if (needConfirm) activatePanel();
+    if (needConfirm && QMessageBox::question(this,
+            AppLocalization::get(pinned ? QStringLiteral("DeletePinnedItemTitle") : QStringLiteral("DeleteProtectedItemTitle")),
+            AppLocalization::get(pinned ? QStringLiteral("DeletePinnedItemMessage") : QStringLiteral("DeleteProtectedItemMessage")),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     const QString path = databasePath_;
     auto *watcher = new QFutureWatcher<QString>(this);
@@ -2585,6 +2634,29 @@ void MainWindow::editRecordNote(const QString &id, bool clear) {
     watcher->setFuture(QtConcurrent::run(&writePool_, [path, id, note] { return HistoryStore(path).setNote(id, note); }));
 }
 
+void MainWindow::toggleSensitive(const QString &id) {
+    const int row = model_->rowForId(id);
+    const auto *item = model_->itemAt(row);
+    if (!item) return;
+    const bool newState = !item->itemSensitive;
+    const int groupId = item->groupId;
+    bool groupSensitive = false;
+    for (const auto &g : groups_) {
+        if (g.id == groupId) { groupSensitive = g.sensitive; break; }
+    }
+    const QString path = databasePath_;
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, id, newState, groupSensitive] {
+        const auto error = watcher->result();
+        watcher->deleteLater();
+        if (!error.isEmpty()) { showStatus(error); return; }
+        model_->setSensitive(id, newState, newState || groupSensitive);
+    });
+    watcher->setFuture(QtConcurrent::run(&writePool_, [path, id, newState] {
+        return HistoryStore(path).setSensitive(id, newState);
+    }));
+}
+
 void MainWindow::openRowMenu(const QString &id) {
     if (loadingPage_ || QApplication::activePopupWidget()) return;
     ++openGeneration_;
@@ -2600,24 +2672,32 @@ void MainWindow::openRowMenu(const QString &id) {
     stylePopupMenu(menu, qApp->palette());
     menu->setProperty("rowMenuAnchor", anchor);
     connect(this, &QObject::destroyed, menu, &QObject::deleteLater);
-    QAction *plain = nullptr;
+    QMenu *pasteMenu = nullptr;
     QAction *asFile = nullptr;
-    if (kind == 0) plain = menu->addAction(AppLocalization::get(QStringLiteral("PastePlainTextMenuItem.Text")));
-    if (kind == 0 || kind == 1) asFile = menu->addAction(AppLocalization::get(QStringLiteral("PasteAsFileMenuItem.Text")));
-    if (plain || asFile) menu->addSeparator();
+    if (kind == 0 || kind == 1) {
+        pasteMenu = menu->addMenu(AppLocalization::get(QStringLiteral("PasteOptionsMenu")));
+        stylePopupMenu(pasteMenu, qApp->palette());
+        preparePanelMenu(pasteMenu);
+        const bool hasRichText = kind == 0
+            && (item->formatLabel == QStringLiteral("HTML") || item->formatLabel == QStringLiteral("RTF"));
+        if (hasRichText) {
+            auto *plain = pasteMenu->addAction(AppLocalization::get(QStringLiteral("PastePlainTextMenuItem.Text")));
+            connect(plain, &QAction::triggered, this, [this, id] { pasteRecord(id, true); });
+        }
+        asFile = pasteMenu->addAction(AppLocalization::get(QStringLiteral("PasteAsFileMenuItem.Text")));
+        connect(asFile, &QAction::triggered, this, [this, id] { pasteRecord(id, false, true); });
+    }
     auto *groupMenu = menu->addMenu(AppLocalization::get(QStringLiteral("AddToGroupMenu")));
     // 子菜单是独立弹窗，需要单独套用圆角和主题样式。
     stylePopupMenu(groupMenu, qApp->palette());
     groupMenu->setStyleSheet(groupMenu->styleSheet() + QStringLiteral("QMenu::item{padding:6px 12px 6px 12px;} QMenu::icon{left:6px;}"));
     groupMenu->setToolTipsVisible(true);
-    if (selectedKind_ == 3 || selectedKind_ >= HistoryStore::GroupKindBase || !item->note.isEmpty()) {
-        auto *note = menu->addAction(AppLocalization::get(item->note.isEmpty() ? QStringLiteral("AddNote") : QStringLiteral("EditNote")));
-        connect(note, &QAction::triggered, this, [this, id] { editRecordNote(id); });
-        if (!item->note.isEmpty()) {
-            auto *removeNote = menu->addAction(AppLocalization::get(QStringLiteral("RemoveNote")));
-            connect(removeNote, &QAction::triggered, this, [this, id] { editRecordNote(id, true); });
-        }
-    }
+    auto *note = menu->addAction(AppLocalization::get(item->note.isEmpty() ? QStringLiteral("AddNote") : QStringLiteral("EditNote")));
+    connect(note, &QAction::triggered, this, [this, id] { editRecordNote(id); }, Qt::QueuedConnection);
+    auto *sensitiveAction = menu->addAction(AppLocalization::get(QStringLiteral("SensitiveToggleMenuItem")));
+    sensitiveAction->setCheckable(true);
+    sensitiveAction->setChecked(item->itemSensitive);
+    connect(sensitiveAction, &QAction::triggered, this, [this, id] { toggleSensitive(id); });
     const int currentGroup = item->groupId;
     if (currentGroup > 0) {
         auto *none = groupMenu->addAction(AppLocalization::get(QStringLiteral("RemoveFromGroupMenu")));
@@ -2646,16 +2726,14 @@ void MainWindow::openRowMenu(const QString &id) {
         activatePanel();
         HistoryGroup group;
         if (editGroupDialog(this, group)) saveGroup(group, id);
-    });
+    }, Qt::QueuedConnection);
     menu->addSeparator();
     auto *remove = menu->addAction(AppLocalization::get(QStringLiteral("DeleteRecordMenuItem.Text")));
-    if (plain) connect(plain, &QAction::triggered, this, [this, id] { pasteRecord(id, true); });
-    if (asFile) connect(asFile, &QAction::triggered, this, [this, id] { pasteRecord(id, false, true); });
     connect(remove, &QAction::triggered, this, [this, id] {
-        // 删除留在历史面板，菜单关闭后重新激活以免失焦回调误隐藏。
+        // 删除留在历史面板，队列触发确保菜单先退出再弹出可能的删除确认框。
         if (!passiveBrowsing_) activatePanel(historyList_);
         deleteRecord(id);
-    });
+    }, Qt::QueuedConnection);
     connect(menu, &QMenu::aboutToHide, this, &MainWindow::scheduleAutoHide);
     connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     preparePanelMenu(menu);
@@ -2665,27 +2743,46 @@ void MainWindow::openRowMenu(const QString &id) {
     const auto cancelled = QSharedPointer<QAtomicInteger<bool>>::create(false);
     connect(menu, &QMenu::aboutToHide, this, [cancelled] { cancelled->storeRelaxed(true); });
     connect(menu, &QObject::destroyed, this, [cancelled] { cancelled->storeRelaxed(true); });
-    auto *watcher = new QFutureWatcher<QStringList>(this);
-    connect(watcher, &QFutureWatcher<QStringList>::finished, this,
-            [this, watcher, menu = QPointer<QMenu>(menu), generation] {
-        const auto targets = watcher->result();
+    struct RowMenuExtras {
+        QStringList targets;
+        bool canFormPaste = false;
+    };
+    auto *watcher = new QFutureWatcher<RowMenuExtras>(this);
+    connect(watcher, &QFutureWatcher<RowMenuExtras>::finished, this,
+            [this, watcher, menu = QPointer<QMenu>(menu), pasteMenu = QPointer<QMenu>(pasteMenu),
+             asFile = QPointer<QAction>(asFile), id, generation] {
+        const auto extras = watcher->result();
         watcher->deleteLater();
-        if (!menu || !menu->isVisible() || generation != panelShowGeneration_ || targets.isEmpty()) return;
+        if (!menu || !menu->isVisible() || generation != panelShowGeneration_) return;
+        if (extras.canFormPaste && pasteMenu) {
+            auto *formAction = new QAction(AppLocalization::get(QStringLiteral("PasteFormTabMenuItem")), pasteMenu);
+            connect(formAction, &QAction::triggered, this, [this, id] { pasteRecordAsForm(id); });
+            if (asFile) pasteMenu->insertAction(asFile, formAction);
+            else pasteMenu->addAction(formAction);
+        }
+        if (extras.targets.isEmpty()) return;
         // 可选操作追加到底部，不移动用户正在选择的常用操作。
         menu->addSeparator();
         const QString title = AppLocalization::get(QStringLiteral("OpenTargetMenuItemText"));
         QMenu *choices = menu;
-        if (targets.size() > 1) {
+        if (extras.targets.size() > 1) {
             choices = menu->addMenu(title);
             stylePopupMenu(choices, qApp->palette());
             preparePanelMenu(choices);
         }
-        addOpenTargets(choices, targets);
+        addOpenTargets(choices, extras.targets);
     });
     // 新记录只读取缓存；旧记录首次打开菜单时补算，关闭菜单后跳过排队任务。
-    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, id, cancelled] {
-        if (cancelled->loadRelaxed()) return QStringList{};
-        return availableOpenTargets(HistoryStore(path).contentMetadata(id).openTargets);
+    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, id, kind, cancelled] {
+        RowMenuExtras extras;
+        if (cancelled->loadRelaxed()) return extras;
+        const HistoryStore store(path);
+        extras.targets = availableOpenTargets(store.contentMetadata(id).openTargets);
+        if (kind == 0 && !cancelled->loadRelaxed()) {
+            const QString text = ClipboardContent::decodeTextContent(store.content(id)).text;
+            extras.canFormPaste = splitFormFields(text).size() >= 2;
+        }
+        return extras;
     }));
 }
 
@@ -2873,6 +2970,7 @@ void MainWindow::saveCapture(ClipboardCapture capture, QImage fallbackImage, qui
         }
         HistoryStore store(path);
         QString error = store.save(capture, saved.data());
+        if (error.isEmpty() && shouldPushPeers && store.isSensitive(saved->id)) pushPayload->kind = -1;
         if (error.isEmpty() && !preserveQueue) error = store.cleanup(retention, maximum);
         return error;
     }));
@@ -2893,7 +2991,10 @@ void MainWindow::cleanupPasteFiles() {
         }
     }
     const QString prefix = QDir::cleanPath(QDir(directory).absolutePath()).toCaseFolded() + QLatin1Char('/');
-    writePool_.start([directory, prefix, protectedPaths, cutoff = now - 7 * day] {
+    const QString lanSyncDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/PasteOrbit/LanSync");
+    const QString lanPrefix = QDir::cleanPath(QDir(lanSyncDir).absolutePath()).toCaseFolded() + QLatin1Char('/');
+    writePool_.start([directory, prefix, lanSyncDir, lanPrefix, protectedPaths, cutoff = now - 7 * day] {
         const auto files = QDir(directory).entryInfoList({QStringLiteral("PasteOrbit_*")}, QDir::Files | QDir::NoSymLinks);
         for (const auto &file : files) {
             const QString path = QDir::cleanPath(file.absoluteFilePath()).toCaseFolded();
@@ -2902,7 +3003,141 @@ void MainWindow::cleanupPasteFiles() {
                 && file.lastModified().toMSecsSinceEpoch() < cutoff)
                 QFile::remove(file.absoluteFilePath());
         }
+        // 自动清理超过 7 天且未被当前剪贴板引用的局域网接收文件。
+        const auto subdirs = QDir(lanSyncDir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+        for (const auto &dirInfo : subdirs) {
+            const QString dirPath = QDir::cleanPath(dirInfo.absoluteFilePath()).toCaseFolded();
+            if (!dirPath.startsWith(lanPrefix) || dirInfo.lastModified().toMSecsSinceEpoch() >= cutoff) continue;
+            bool inUse = false;
+            for (const QString &protectedPath : protectedPaths) {
+                if (protectedPath.startsWith(dirPath + QLatin1Char('/'))) { inUse = true; break; }
+            }
+            if (!inUse) QDir(dirInfo.absoluteFilePath()).removeRecursively();
+        }
     });
+}
+
+void MainWindow::pasteRecordAsForm(const QString &id) {
+    if (loadingPage_) return;
+    const int row = model_->rowForId(id);
+    const auto *current = model_->itemAt(row);
+    if (!current || current->kind != 0) return;
+    const HistoryItem item = *current;
+    const QString path = databasePath_;
+    auto target = targetWindow_;
+    const auto targetFocus = targetFocusWindow_;
+    if (!target) {
+        const auto foreground = foregroundTarget();
+#ifdef Q_OS_WIN
+        if (foreground != reinterpret_cast<HWND>(winId())) target = foreground;
+#else
+        if (MacIntegration::isExternalApplication(foreground)) target = foreground;
+#endif
+    }
+    const int generation = pasteGeneration_->fetchAndAddRelaxed(1) + 1;
+
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this,
+            [this, watcher, item, target, targetFocus, generation] {
+        const QString text = watcher->result();
+        watcher->deleteLater();
+        if (generation != pasteGeneration_->loadRelaxed() || text.isEmpty()) return;
+        QStringList lines = splitFormFields(text);
+        if (lines.size() <= 1) {
+            pasteRecord(item.id, true);
+            return;
+        }
+        // 私密记录或开启粘贴后恢复时，先保存原剪贴板文本以便填表结束后还原。
+        const bool shouldRestore = settings_.restoreClipboardAfterPaste || item.sensitive;
+        QString previousText;
+        bool hadPreviousText = false;
+        if (shouldRestore) {
+            if (const auto *mime = QApplication::clipboard()->mimeData(); mime && mime->hasText()) {
+                previousText = mime->text();
+                hadPreviousText = true;
+            }
+        }
+        const bool keepPanel = isPinned_;
+        const bool targetKeptFocus = passiveBrowsing_ && foregroundTarget() == target;
+        if (!keepPanel) hidePanel();
+        if (!PasteTarget::prepare((quintptr)target, targetKeptFocus)) {
+#ifdef Q_OS_MACOS
+            showStatus(AppLocalization::get(QStringLiteral("MacManualPasteHint")));
+#else
+            showStatus(AppLocalization::get(QStringLiteral("ContentRestoredManualPaste")));
+#endif
+            return;
+        }
+
+        struct FormState {
+            QStringList lines;
+            int index = 0;
+            bool shouldRestore = false;
+            bool hadPreviousText = false;
+            QString previousText;
+            quintptr target = 0;
+            quintptr focus = 0;
+            bool keepFocus = false;
+            int generation = 0;
+        };
+        auto state = std::make_shared<FormState>(FormState{
+            lines, 0, shouldRestore, hadPreviousText, previousText,
+            (quintptr)target, (quintptr)targetFocus, targetKeptFocus, generation
+        });
+
+        auto sendNext = std::make_shared<std::function<void()>>();
+        *sendNext = [this, state, sendNext] {
+            if (state->generation != pasteGeneration_->loadRelaxed() || state->index >= state->lines.size()) return;
+            auto *mime = new QMimeData();
+            mime->setText(state->lines.at(state->index));
+            QApplication::clipboard()->setMimeData(mime);
+            ownClipboardSequence_ = clipboardSequence();
+            lastClipboardSequence_ = ownClipboardSequence_;
+            const quint32 seq = ownClipboardSequence_;
+
+            auto *timer = new QTimer(this);
+            timer->setInterval(10);
+            auto attempts = std::make_shared<int>(0);
+            connect(timer, &QTimer::timeout, this, [this, timer, attempts, state, sendNext, seq] {
+                if (state->generation != pasteGeneration_->loadRelaxed() || clipboardSequence() != seq) {
+                    timer->stop(); timer->deleteLater();
+                    return;
+                }
+                const auto result = PasteTarget::send(state->target, state->focus,
+                    state->keepFocus || state->index > 0, true);
+                if ((result == PasteTarget::Result::WaitingForModifiers && ++*attempts < 100)
+                    || (result == PasteTarget::Result::WaitingForTarget && ++*attempts < 25)) return;
+                timer->stop(); timer->deleteLater();
+                if (result != PasteTarget::Result::Sent) return;
+
+                ++state->index;
+                if (state->index < state->lines.size()) {
+                    // 等待目标输入框完成粘贴后发送 Tab 切换焦点，再继续粘贴下一行。
+                    QTimer::singleShot(110, this, [this, state, sendNext] {
+                        if (state->generation != pasteGeneration_->loadRelaxed()) return;
+                        if (!PasteTarget::sendTab(state->target, state->focus)) return;
+                        QTimer::singleShot(80, this, [state, sendNext] { (*sendNext)(); });
+                    });
+                } else if (state->shouldRestore) {
+                    QTimer::singleShot(350, this, [this, state, seq] {
+                        if (clipboardSequence() != seq) return;
+                        if (state->hadPreviousText) {
+                            QApplication::clipboard()->setText(state->previousText);
+                        } else {
+                            QApplication::clipboard()->clear();
+                        }
+                        ownClipboardSequence_ = clipboardSequence();
+                        lastClipboardSequence_ = ownClipboardSequence_;
+                    });
+                }
+            });
+            timer->start();
+        };
+        QTimer::singleShot(100, this, [sendNext] { (*sendNext)(); });
+    });
+    watcher->setFuture(QtConcurrent::run(&contentPool_, [path, id] {
+        return ClipboardContent::decodeTextContent(HistoryStore(path).content(id)).text;
+    }));
 }
 
 void MainWindow::pasteRecord(const QString &id, bool plainText, bool asFile, bool queued) {

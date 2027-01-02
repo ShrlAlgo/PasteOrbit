@@ -20,4 +20,6 @@ std::optional<Snapshot> capture(quintptr window);
 bool prepare(quintptr window, bool keepFocus);
 // 单次尝试，不等待按键释放；重试时限与取消由调用方管理。
 Result send(quintptr window, quintptr focus, bool keepFocus, bool directText, bool copy = false);
+// 向当前仍位于前台的目标窗口发送单个 Tab 键，用于分行填表粘贴切换输入框。
+bool sendTab(quintptr window, quintptr focus);
 }

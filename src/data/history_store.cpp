@@ -20,7 +20,7 @@ namespace {
 using DataProtection::protect;
 using DataProtection::unprotect;
 
-constexpr int CurrentSchemaVersion = 8;
+constexpr int CurrentSchemaVersion = 9;
 
 std::optional<QByteArray> protectTargets(const ClipboardContent::ContentMetadata &metadata) {
     return protect(QJsonDocument(QJsonArray::fromStringList(metadata.openTargets)).toJson(QJsonDocument::Compact));
@@ -90,7 +90,17 @@ bool hasRequiredColumns(QSqlDatabase &database, int schema = 0) {
     return (schema < 5 || found.contains(QStringLiteral("format_label")))
         && (schema < 6 || found.contains(QStringLiteral("open_targets")))
         && (schema < 7 || found.contains(QStringLiteral("group_id")))
-        && (schema < 8 || found.contains(QStringLiteral("note")));
+        && (schema < 8 || found.contains(QStringLiteral("note")))
+        && (schema < 9 || found.contains(QStringLiteral("is_sensitive")));
+}
+
+bool hasGroupSensitiveColumn(QSqlDatabase &database) {
+    QSqlQuery query(database);
+    if (!query.exec(QStringLiteral("PRAGMA table_info(clipboard_groups)"))) return false;
+    while (query.next()) {
+        if (query.value(1).toString() == QStringLiteral("is_sensitive")) return true;
+    }
+    return false;
 }
 
 QString escapeLike(QString value) {
@@ -101,9 +111,11 @@ QString escapeLike(QString value) {
 }
 
 QString searchClause(const QString &text, int kind, const std::optional<HistoryCursor> &cursor,
-                     bool includeUnpinnedOnly = false, const std::optional<QString> &source = std::nullopt) {
+                     bool includeUnpinnedOnly = false, const std::optional<QString> &source = std::nullopt,
+                     bool excludeSensitive = false) {
     QString sql = QStringLiteral(" WHERE 1=1");
     if (source) sql += QStringLiteral(" AND COALESCE(fts.source_application,'')=:source COLLATE NOCASE");
+    if (excludeSensitive) sql += QStringLiteral(" AND item.is_sensitive=0 AND COALESCE(grp.is_sensitive,0)=0");
     // 自定义分组和收藏一样受清理保护，清空未收藏列表时也要跳过。
     if (includeUnpinnedOnly) sql += QStringLiteral(" AND item.is_pinned=0 AND item.group_id IS NULL");
     // 收藏复用旧置顶标记，不改变记录的文本、图片或文件类型。
@@ -211,11 +223,15 @@ QString HistoryStore::initialize() const {
             && !execute(database, QStringLiteral("ALTER TABLE clipboard_items ADD COLUMN group_id INTEGER NULL"), &error))
         || (!hasRequiredColumns(database, 8)
             && !execute(database, QStringLiteral("ALTER TABLE clipboard_items ADD COLUMN note BLOB NULL"), &error))
+        || (!hasRequiredColumns(database, 9)
+            && !execute(database, QStringLiteral("ALTER TABLE clipboard_items ADD COLUMN is_sensitive INTEGER NOT NULL DEFAULT 0"), &error))
+        || (!hasGroupSensitiveColumn(database)
+            && !execute(database, QStringLiteral("ALTER TABLE clipboard_groups ADD COLUMN is_sensitive INTEGER NOT NULL DEFAULT 0"), &error))
         || (version < 8 && (!execute(database, QStringLiteral("CREATE VIRTUAL TABLE clipboard_items_fts_new USING fts5(search_text,source_application,note,tokenize='trigram')"), &error)
             || !execute(database, QStringLiteral("INSERT INTO clipboard_items_fts_new(rowid,search_text,source_application) SELECT rowid,search_text,source_application FROM clipboard_items_fts"), &error)
             || !execute(database, QStringLiteral("DROP TABLE clipboard_items_fts"), &error)
             || !execute(database, QStringLiteral("ALTER TABLE clipboard_items_fts_new RENAME TO clipboard_items_fts"), &error)))
-        || !execute(database, QStringLiteral("PRAGMA user_version=8"), &error)) {
+        || !execute(database, QStringLiteral("PRAGMA user_version=9"), &error)) {
         database.rollback();
         return error;
     }
@@ -245,19 +261,21 @@ bool HistoryStore::isCurrentSchema(const QString &path, bool allowUpgrade) {
 }
 
 HistoryPage HistoryStore::search(const QString &text, int kind, const std::optional<HistoryCursor> &cursor,
-                                int pageSize, const std::optional<QString> &source) const {
+                                int pageSize, const std::optional<QString> &source, bool excludeSensitive) const {
     HistoryPage page;
     Connection connection(path_);
     if (!connection.isOpen()) { page.error = connection.error(); return page; }
 
     const bool hasSearch = !text.trimmed().isEmpty() || source.has_value();
     const QString from = hasSearch
-        ? QStringLiteral(" FROM clipboard_items AS item JOIN clipboard_items_fts AS fts ON fts.rowid=item.storage_id")
-        : QStringLiteral(" FROM clipboard_items AS item");
+        ? QStringLiteral(" FROM clipboard_items AS item JOIN clipboard_items_fts AS fts ON fts.rowid=item.storage_id"
+                         " LEFT JOIN clipboard_groups AS grp ON grp.group_id=item.group_id")
+        : QStringLiteral(" FROM clipboard_items AS item"
+                         " LEFT JOIN clipboard_groups AS grp ON grp.group_id=item.group_id");
     // 清空按钮只在第一页刷新时需要数量，翻页不重复统计。
     if (!cursor) {
         QSqlQuery unpinnedQuery(connection.database());
-        unpinnedQuery.prepare(QStringLiteral("SELECT COUNT(*)") + from + searchClause(text, kind, std::nullopt, true, source));
+        unpinnedQuery.prepare(QStringLiteral("SELECT COUNT(*)") + from + searchClause(text, kind, std::nullopt, true, source, excludeSensitive));
         bindSearch(unpinnedQuery, text, kind, std::nullopt, source);
         if (!unpinnedQuery.exec() || !unpinnedQuery.next()) { page.error = unpinnedQuery.lastError().text(); return page; }
         page.unpinnedCount = unpinnedQuery.value(0).toInt();
@@ -265,8 +283,9 @@ HistoryPage HistoryStore::search(const QString &text, int kind, const std::optio
 
     QSqlQuery query(connection.database());
     const QString sql = QStringLiteral("SELECT item.storage_id,item.id,item.kind,item.preview_text,"
-        "item.search_text_length,item.source_application,item.created_at,item.updated_at,item.is_pinned,item.content_size,item.format_label,item.group_id,item.note")
-        + from + searchClause(text, kind, cursor, false, source)
+        "item.search_text_length,item.source_application,item.created_at,item.updated_at,item.is_pinned,"
+        "item.content_size,item.format_label,item.group_id,item.note,item.is_sensitive,COALESCE(grp.is_sensitive,0)")
+        + from + searchClause(text, kind, cursor, false, source, excludeSensitive)
         + QStringLiteral(" ORDER BY item.updated_at DESC,item.storage_id DESC LIMIT :limit");
     query.prepare(sql);
     bindSearch(query, text, kind, cursor, source);
@@ -296,6 +315,8 @@ HistoryPage HistoryStore::search(const QString &text, int kind, const std::optio
             if (!note) { page.error = QStringLiteral("无法解密备注"); page.items.clear(); return page; }
             item.note = QString::fromUtf8(*note);
         }
+        item.itemSensitive = query.value(13).toBool();
+        item.sensitive = item.itemSensitive || query.value(14).toBool();
         page.items.push_back(std::move(item));
     }
     if (page.items.size() > pageSize) {
@@ -324,11 +345,11 @@ QVector<HistoryGroup> HistoryStore::groups() const {
     Connection connection(path_);
     if (!connection.isOpen()) return {};
     QSqlQuery query(connection.database());
-    if (!query.exec(QStringLiteral("SELECT group_id,name,icon FROM clipboard_groups ORDER BY group_id")))
+    if (!query.exec(QStringLiteral("SELECT group_id,name,icon,is_sensitive FROM clipboard_groups ORDER BY group_id")))
         return {};
     QVector<HistoryGroup> groups;
     while (query.next()) groups.push_back({query.value(0).toInt(), query.value(1).toString(),
-                                           query.value(2).toString()});
+                                           query.value(2).toString(), query.value(3).toBool()});
     return groups;
 }
 
@@ -337,13 +358,14 @@ QString HistoryStore::saveGroup(HistoryGroup &group) const {
     if (!connection.isOpen()) return connection.error();
     QSqlQuery query(connection.database());
     if (group.id > 0) {
-        query.prepare(QStringLiteral("UPDATE clipboard_groups SET name=:name,icon=:icon WHERE group_id=:id"));
+        query.prepare(QStringLiteral("UPDATE clipboard_groups SET name=:name,icon=:icon,is_sensitive=:sensitive WHERE group_id=:id"));
         query.bindValue(QStringLiteral(":id"), group.id);
     } else {
-        query.prepare(QStringLiteral("INSERT INTO clipboard_groups(name,icon) VALUES(:name,:icon)"));
+        query.prepare(QStringLiteral("INSERT INTO clipboard_groups(name,icon,is_sensitive) VALUES(:name,:icon,:sensitive)"));
     }
     query.bindValue(QStringLiteral(":name"), group.name);
     query.bindValue(QStringLiteral(":icon"), group.icon);
+    query.bindValue(QStringLiteral(":sensitive"), group.sensitive ? 1 : 0);
     if (!query.exec()) return query.lastError().text();
     if (group.id <= 0) {
         QSqlQuery lastId(connection.database());
@@ -420,7 +442,7 @@ QString HistoryStore::save(const ClipboardCapture &capture, HistoryItem *saved) 
                               : QUuid::createUuid().toString(QUuid::WithoutBraces);
     const qint64 createdAt = exists ? lookup.value(2).toLongLong() : QDateTime::currentMSecsSinceEpoch();
     const bool pinned = exists && lookup.value(3).toBool();
-    const int groupId = exists ? lookup.value(4).toInt() : 0;
+    const int groupId = exists ? lookup.value(4).toInt() : capture.groupId;
     lookup.finish();
 
     QSqlQuery write(database);
@@ -433,19 +455,25 @@ QString HistoryStore::save(const ClipboardCapture &capture, HistoryItem *saved) 
         const auto protectedContent = protect(capture.content);
         const auto protectedThumbnail = capture.thumbnail.isEmpty()
             ? std::optional<QByteArray>{} : protect(capture.thumbnail);
-        if (!protectedContent || (!capture.thumbnail.isEmpty() && !protectedThumbnail)) {
+        const auto protectedNote = capture.note.isEmpty()
+            ? std::optional<QByteArray>{} : protect(capture.note.toUtf8());
+        if (!protectedContent || (!capture.thumbnail.isEmpty() && !protectedThumbnail)
+            || (!capture.note.isEmpty() && !protectedNote)) {
             database.rollback();
             return QStringLiteral("DPAPI 加密失败");
         }
         write.prepare(QStringLiteral("INSERT INTO clipboard_items(id,kind,content_hash,preview_text,search_text_length,"
-            "content,thumbnail,content_size,source_application,created_at,updated_at,is_pinned,format_label,open_targets) "
-            "VALUES(:id,:kind,:hash,:preview,:length,:content,:thumbnail,:size,:source,:created,:now,0,:format,:targets)"));
+            "content,thumbnail,content_size,source_application,created_at,updated_at,is_pinned,group_id,format_label,open_targets,note,is_sensitive) "
+            "VALUES(:id,:kind,:hash,:preview,:length,:content,:thumbnail,:size,:source,:created,:now,0,:group,:format,:targets,:note,:sensitive)"));
         write.bindValue(QStringLiteral(":id"), id);
         write.bindValue(QStringLiteral(":kind"), capture.kind);
         write.bindValue(QStringLiteral(":hash"), contentHash);
         write.bindValue(QStringLiteral(":content"), *protectedContent);
         write.bindValue(QStringLiteral(":thumbnail"), protectedThumbnail ? QVariant(*protectedThumbnail) : QVariant());
         write.bindValue(QStringLiteral(":created"), createdAt);
+        write.bindValue(QStringLiteral(":group"), capture.groupId > 0 ? QVariant(capture.groupId) : QVariant());
+        write.bindValue(QStringLiteral(":note"), protectedNote ? QVariant(*protectedNote) : QVariant());
+        write.bindValue(QStringLiteral(":sensitive"), capture.sensitive ? 1 : 0);
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     write.bindValue(QStringLiteral(":format"), format);
@@ -475,9 +503,15 @@ QString HistoryStore::save(const ClipboardCapture &capture, HistoryItem *saved) 
         if (!image.exec()) { database.rollback(); return image.lastError().text(); }
     }
     QSqlQuery index(database);
-    // 重复复制只更新正文索引，保留原记录备注。
-    index.prepare(QStringLiteral("INSERT OR REPLACE INTO clipboard_items_fts(rowid,search_text,source_application,note) "
-        "VALUES(:id,:text,:source,(SELECT note FROM clipboard_items_fts WHERE rowid=:id))"));
+    // 重复复制只更新正文索引，保留原记录备注；新建片段同步写入初始备注。
+    if (!exists && !capture.note.isEmpty()) {
+        index.prepare(QStringLiteral("INSERT OR REPLACE INTO clipboard_items_fts(rowid,search_text,source_application,note) "
+            "VALUES(:id,:text,:source,:note)"));
+        index.bindValue(QStringLiteral(":note"), capture.note);
+    } else {
+        index.prepare(QStringLiteral("INSERT OR REPLACE INTO clipboard_items_fts(rowid,search_text,source_application,note) "
+            "VALUES(:id,:text,:source,(SELECT note FROM clipboard_items_fts WHERE rowid=:id))"));
+    }
     index.bindValue(QStringLiteral(":id"), savedStorageId);
     index.bindValue(QStringLiteral(":text"), capture.searchText);
     index.bindValue(QStringLiteral(":source"), capture.sourceApplication);
@@ -497,6 +531,9 @@ QString HistoryStore::save(const ClipboardCapture &capture, HistoryItem *saved) 
         saved->groupId = groupId;
         saved->contentSize = capture.content.size();
         saved->formatLabel = format;
+        saved->note = capture.note;
+        saved->itemSensitive = capture.sensitive;
+        saved->sensitive = capture.sensitive;
     }
     return {};
 }
@@ -643,6 +680,27 @@ QString HistoryStore::setNote(const QString &id, const QString &note) const {
     if (!index.exec()) { database.rollback(); return index.lastError().text(); }
     if (!database.commit()) return connection.error();
     return {};
+}
+
+QString HistoryStore::setSensitive(const QString &id, bool sensitive) const {
+    Connection connection(path_);
+    if (!connection.isOpen()) return connection.error();
+    QSqlQuery query(connection.database());
+    query.prepare(QStringLiteral("UPDATE clipboard_items SET is_sensitive=:sensitive WHERE id=:id"));
+    query.bindValue(QStringLiteral(":sensitive"), sensitive ? 1 : 0);
+    query.bindValue(QStringLiteral(":id"), id);
+    return query.exec() ? QString{} : query.lastError().text();
+}
+
+bool HistoryStore::isSensitive(const QString &id) const {
+    Connection connection(path_);
+    if (!connection.isOpen()) return false;
+    QSqlQuery query(connection.database());
+    query.prepare(QStringLiteral("SELECT item.is_sensitive,COALESCE(grp.is_sensitive,0) FROM clipboard_items AS item"
+        " LEFT JOIN clipboard_groups AS grp ON grp.group_id=item.group_id WHERE item.id=:id"));
+    query.bindValue(QStringLiteral(":id"), id);
+    if (!query.exec() || !query.next()) return false;
+    return query.value(0).toBool() || query.value(1).toBool();
 }
 
 QString HistoryStore::setPinned(const QString &id, bool pinned) const {

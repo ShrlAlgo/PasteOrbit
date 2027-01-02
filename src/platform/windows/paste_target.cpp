@@ -82,4 +82,17 @@ Result send(quintptr windowId, quintptr focusId, bool keepFocus, bool directText
     return SendInput(4, inputs, sizeof(INPUT)) == 4 ? Result::Sent : Result::Failed;
 }
 
+bool sendTab(quintptr windowId, quintptr) {
+    const auto window = reinterpret_cast<HWND>(windowId);
+    if (!IsWindow(window) || GetForegroundWindow() != window) return false;
+    INPUT inputs[2]{};
+    for (int i = 0; i < 2; ++i) {
+        inputs[i].type = INPUT_KEYBOARD;
+        inputs[i].ki.wVk = VK_TAB;
+        inputs[i].ki.dwFlags = i == 1 ? KEYEVENTF_KEYUP : 0;
+        inputs[i].ki.dwExtraInfo = InputMarker;
+    }
+    return SendInput(2, inputs, sizeof(INPUT)) == 2;
+}
+
 }

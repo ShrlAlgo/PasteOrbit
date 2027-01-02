@@ -348,7 +348,9 @@ textarea{width:100%;min-height:76px;border:1px solid var(--border);border-radius
 .status{font-size:13px;color:var(--muted);min-height:18px;margin-top:6px}
 .item{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:11px;margin-bottom:9px}
 .meta{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);margin-bottom:6px;gap:8px}
-.badge{background:var(--btn);padding:2px 7px;border-radius:6px;font-size:11px}
+.badge{background:var(--btn);padding:2px 7px;border-radius:6px;font-size:11px;flex-shrink:0}
+.note{display:inline-block;background:#f1eaf8;color:#694491;padding:2px 7px;border-radius:6px;font-size:11px;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(prefers-color-scheme:dark){.note{background:#42354e;color:#d7bfed}}
 .preview{font-size:14px;line-height:1.45;word-break:break-word;white-space:pre-wrap;max-height:92px;overflow:hidden}
 .thumb{max-width:100%;max-height:180px;border-radius:8px;display:block;margin-top:6px}
 .files{display:flex;flex-direction:column;gap:6px;margin-top:6px}
@@ -511,7 +513,21 @@ function buildItemElement(item) {
   const meta = document.createElement("div");
   meta.className = "meta";
   const left = document.createElement("span");
-  left.innerHTML = '<span class="badge">' + (item.format || (item.kind===1?"图片":item.kind===2?"文件":"文本")) + '</span> ' + fmtTime(item.updatedAt);
+  left.style.cssText = "display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1";
+  if (item.note) {
+    const n = document.createElement("span");
+    n.className = "note";
+    n.textContent = item.note;
+    left.appendChild(n);
+  }
+  const b = document.createElement("span");
+  b.className = "badge";
+  b.textContent = item.format || (item.kind===1?"图片":item.kind===2?"文件":"文本");
+  left.appendChild(b);
+  const t = document.createElement("span");
+  t.style.flexShrink = "0";
+  t.textContent = fmtTime(item.updatedAt);
+  left.appendChild(t);
   meta.appendChild(left);
   if (item.kind === 0) {
     const btn = document.createElement("button");
@@ -579,7 +595,7 @@ async function loadHistory(silent, append) {
     const data = await res.json();
     const items = data.items || [];
     if (!append) {
-      const fp = q + "|" + (items.length ? (items[0].id + ":" + items[0].updatedAt + ":" + items.length) : "empty");
+      const fp = q + "|" + items.map(it => it.id + ":" + it.updatedAt + ":" + (it.note || "")).join(",");
       if (silent && fp === lastFingerprint) return;
       lastFingerprint = fp;
       loadedPages = 1;
@@ -1128,7 +1144,7 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
             parsed.pinned = query.queryItemValue(QStringLiteral("cursorPinned")) == QStringLiteral("1");
             if (idOk && updatedOk) cursor = parsed;
         }
-        const auto page = HistoryStore(databasePath_).search(searchText, -1, cursor, limit);
+        const auto page = HistoryStore(databasePath_).search(searchText, -1, cursor, limit, std::nullopt, true);
         QJsonArray items;
         for (const auto &item : page.items) {
             QJsonObject entry;
@@ -1161,7 +1177,7 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
     }
 
     if (method == "GET" && path == QStringLiteral("/api/latest")) {
-        const auto page = HistoryStore(databasePath_).search({}, -1, std::nullopt, 1);
+        const auto page = HistoryStore(databasePath_).search({}, -1, std::nullopt, 1, std::nullopt, true);
         if (page.items.isEmpty()) {
             writeJson(socket, 404, "Not Found", {{QStringLiteral("error"), QStringLiteral("empty")}});
             return;
@@ -1245,7 +1261,12 @@ void LanSyncService::processRequest(QTcpSocket *socket, const QByteArray &method
         }
         const QString &id = segments.at(0);
         const QString &sub = segments.at(1);
-        const QByteArray content = HistoryStore(databasePath_).content(id);
+        const HistoryStore store(databasePath_);
+        if (store.isSensitive(id)) {
+            writeJson(socket, 404, "Not Found", {{QStringLiteral("error"), QStringLiteral("not_found")}});
+            return;
+        }
+        const QByteArray content = store.content(id);
         if (content.isEmpty()) {
             writeJson(socket, 404, "Not Found", {{QStringLiteral("error"), QStringLiteral("not_found")}});
             return;

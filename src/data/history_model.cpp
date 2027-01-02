@@ -93,6 +93,7 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const {
     case CardTextRole: return cardTexts_.value(item.id);
     case CardMarkdownRole: return markdownCards_.contains(item.id);
     case NoteRole: return item.note;
+    case SensitiveRole: return item.sensitive;
     case FormatRole: return item.formatLabel;
     case GroupRole: return item.groupId;
     case UnavailableRole: return item.unavailable;
@@ -163,6 +164,14 @@ void HistoryModel::setPinned(const QString &id, bool pinned) {
     items_[row].pinned = pinned;
     // 收藏不再改变排序或数字编号，仅刷新当前卡片。
     emit dataChanged(index(row), index(row), {PinnedRole});
+}
+
+void HistoryModel::setSensitive(const QString &id, bool itemSensitive, bool effectiveSensitive) {
+    const int row = rowForId(id);
+    if (row < 0) return;
+    items_[row].itemSensitive = itemSensitive;
+    items_[row].sensitive = effectiveSensitive;
+    emit dataChanged(index(row), index(row), {SensitiveRole});
 }
 
 void HistoryModel::setGroup(const QString &id, int groupId) {

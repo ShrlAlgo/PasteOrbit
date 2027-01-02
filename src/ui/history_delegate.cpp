@@ -164,16 +164,22 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         painter->drawText(badge.adjusted(6, 0, -6, 0), Qt::AlignLeft | Qt::AlignVCenter,
             metrics.elidedText(note, Qt::ElideRight, qMax(0, badge.width() - 12)));
     }
-    // 紧凑卡片高度下无备注展示两行正文，有备注展示一行正文。
+    // 紧凑卡片高度下无备注展示两行正文，有备注展示一行正文；富文本/表格卡片充分利用可用高度避免边框被裁切。
     const int lines = note.isEmpty() ? 2 : 1;
     const int bodyTop = card.top() + (note.isEmpty() ? 7 : 22);
     const int bodyBottom = card.bottom() - 6;
     const int availableHeight = qMax(0, bodyBottom - bodyTop + 1);
-    const int bodyHeight = kind == 1 ? availableHeight
+    const QString cardSource = (kind == 0) ? index.data(HistoryModel::CardTextRole).toString() : QString{};
+    const int bodyHeight = (kind == 1 || !cardSource.isEmpty()) ? availableHeight
         : qMax(0, qMin(lines * QFontMetrics(option.font).lineSpacing(), availableHeight));
     const QRect left(card.left() + contentInset, bodyTop, qMax(48, rightX - card.left() - contentInset - 8), bodyHeight);
-    const QImage image = qvariant_cast<QImage>(index.data(HistoryModel::ThumbnailRole));
-    if (kind == 1 && !image.isNull()) {
+    const bool sensitive = index.data(HistoryModel::SensitiveRole).toBool();
+    const QImage image = sensitive ? QImage{} : qvariant_cast<QImage>(index.data(HistoryModel::ThumbnailRole));
+    if (sensitive) {
+        painter->setFont(option.font);
+        painter->setPen(palette.color(QPalette::PlaceholderText));
+        drawPreviewText(painter, left, QStringLiteral("••••••••"));
+    } else if (kind == 1 && !image.isNull()) {
         const QSize fitted = image.size().scaled(QSize(qMin(300, left.width()), left.height()), Qt::KeepAspectRatio);
         const QRect target(QPoint(left.left(), left.top() + (left.height() - fitted.height()) / 2), fitted);
         painter->setRenderHint(QPainter::SmoothPixmapTransform);
@@ -277,7 +283,7 @@ void HistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
                 cursor = QTextCursor(document);
                 while (!(cursor = document->find(QString(QChar::ObjectReplacementCharacter), cursor)).isNull())
                     cursor.removeSelectedText();
-                stylePreviewTables(document, textColor);
+                stylePreviewTables(document, textColor, 2.0);
                 document->setTextWidth(left.width());
                 textDocuments_.insert(key, document);
             }

@@ -452,4 +452,10 @@
   <data name="SettingsLanSyncPairFailed" xml:space="preserve"><value>Could not reach the remote computer: {0}</value></data>
   <data name="SettingsLanSyncPairSuccess" xml:space="preserve"><value>Paired with "{0}". Clipboard changes will sync automatically on the same LAN.</value></data>
   <data name="SettingsLanSyncPeerPairedNotice" xml:space="preserve"><value>LAN auto-sync paired with "{0}"</value></data>
+  <data name="GroupSensitiveLabel" xml:space="preserve"><value>Private group (mask cards and exclude from LAN sync)</value></data>
+  <data name="SensitiveToggleMenuItem" xml:space="preserve"><value>Hide content (private)</value></data>
+  <data name="PasteFormTabMenuItem" xml:space="preserve"><value>Fill form (Tab)</value></data>
+  <data name="PasteOptionsMenu" xml:space="preserve"><value>Paste as</value></data>
+  <data name="DeleteProtectedItemTitle" xml:space="preserve"><value>Delete record</value></data>
+  <data name="DeleteProtectedItemMessage" xml:space="preserve"><value>This record is grouped or marked private. Delete it?</value></data>
 </root>

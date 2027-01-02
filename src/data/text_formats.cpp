@@ -79,7 +79,7 @@ TextTable clipboardTable(const QString &text, const QString &html) {
 }
 
 // 网页表格常依赖外部 CSS，Qt 导入后需要在预览文档内补齐网格和留白。
-void stylePreviewTables(QTextDocument *document, const QColor &textColor) {
+void stylePreviewTables(QTextDocument *document, const QColor &textColor, qreal cellPadding) {
     QColor grid = textColor;
     grid.setAlpha(90);
     for (auto *frame : document->rootFrame()->childFrames()) {
@@ -90,8 +90,10 @@ void stylePreviewTables(QTextDocument *document, const QColor &textColor) {
         format.setBorder(1);
         format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
         format.setBorderBrush(grid);
+        format.setTopMargin(0);
+        format.setBottomMargin(0);
         format.setCellSpacing(0);
-        format.setCellPadding(5);
+        format.setCellPadding(cellPadding);
         table->setFormat(format);
     }
 }

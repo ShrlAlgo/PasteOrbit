@@ -25,6 +25,8 @@ struct HistoryItem {
     qint64 contentSize = 0;
     QString formatLabel;
     QString note;
+    bool sensitive = false;
+    bool itemSensitive = false;
     // 仅用于当前会话的卡片提示，不写入数据库。
     bool unavailable = false;
 };
@@ -33,6 +35,7 @@ struct HistoryGroup {
     int id = 0;
     QString name;
     QString icon;
+    bool sensitive = false;
 };
 
 struct HistoryCursor {
@@ -58,6 +61,9 @@ struct ClipboardCapture {
     QString text;
     QString html;
     QByteArray rtf;
+    QString note;
+    int groupId = 0;
+    bool sensitive = false;
 };
 
 class HistoryStore {
@@ -70,7 +76,8 @@ public:
     QString initialize() const;
     static bool isCurrentSchema(const QString &path, bool allowUpgrade = false);
     HistoryPage search(const QString &text, int kind, const std::optional<HistoryCursor> &cursor,
-                       int pageSize = 30, const std::optional<QString> &source = std::nullopt) const;
+                       int pageSize = 30, const std::optional<QString> &source = std::nullopt,
+                       bool excludeSensitive = false) const;
     QPair<QStringList, QString> sourceApplications() const;
     QVector<HistoryGroup> groups() const;
     QString saveGroup(HistoryGroup &group) const;
@@ -84,6 +91,8 @@ public:
     // 旧记录按需补算格式和打开目标；仅在内容未变化时回写。
     ClipboardContent::ContentMetadata contentMetadata(const QString &id) const;
     QString setNote(const QString &id, const QString &note) const;
+    QString setSensitive(const QString &id, bool sensitive) const;
+    bool isSensitive(const QString &id) const;
     QString setPinned(const QString &id, bool pinned) const;
     QString touch(const QString &id) const;
     QString remove(const QString &id) const;

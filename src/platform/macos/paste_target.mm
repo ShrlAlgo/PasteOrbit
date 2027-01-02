@@ -75,4 +75,20 @@ Result send(quintptr process, quintptr, bool, bool, bool copy) {
     CFRelease(up);
     return Result::Sent;
 }
+
+bool sendTab(quintptr process, quintptr) {
+    if (!AXIsProcessTrusted() || MacIntegration::foregroundApplication() != process) return false;
+    auto down = CGEventCreateKeyboardEvent(nullptr, kVK_Tab, true);
+    auto up = CGEventCreateKeyboardEvent(nullptr, kVK_Tab, false);
+    if (!down || !up) {
+        if (down) CFRelease(down);
+        if (up) CFRelease(up);
+        return false;
+    }
+    CGEventPost(kCGHIDEventTap, down);
+    CGEventPost(kCGHIDEventTap, up);
+    CFRelease(down);
+    CFRelease(up);
+    return true;
+}
 }
