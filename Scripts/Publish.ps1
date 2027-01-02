@@ -45,7 +45,7 @@ $artifactsDirectory = Join-Path $repositoryRoot 'dist'
 $deploymentDirectory = Join-Path $buildDirectory 'bin\Release'
 $pluginDirectories = @('iconengines', 'imageformats', 'networkinformation', 'platforms', 'sqldrivers', 'tls')
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = '2.6.0'
+    $Version = '2.6.1'
 }
 $archiveName = "PasteOrbit-$Version-win-x64.zip"
 $archivePath = Join-Path $artifactsDirectory $archiveName
